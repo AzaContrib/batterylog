@@ -1,0 +1,49 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run portable core tests
+        run: cargo test
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add Windows targets
+        run: rustup target add x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm
+      - name: Install MinGW-w64 (x86_64) and NSIS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nsis
+      - name: Install LLVM-MinGW (ARM64 toolchain)
+        run: |
+          curl -fsSL -o /tmp/llvm-mingw.tar.xz \
+            https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64.tar.xz
+          tar -xf /tmp/llvm-mingw.tar.xz -C /tmp
+      - name: Build x86_64 + ARM64 exes and dual-arch installer
+        env:
+          LLVM_MINGW_BIN: /tmp/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64/bin
+        run: ./installer/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: batterylog-windows
+          path: |
+            dist/batterylog-setup.exe
+            dist/batterylog-x86_64.exe
+            dist/batterylog-arm64.exe
+          if-no-files-found: error

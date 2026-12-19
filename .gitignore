@@ -1,0 +1,7 @@
+/target
+/dist
+*.exe
+*.csv
+*.csv.zst
+errors.log
+batterylog-data/

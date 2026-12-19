@@ -1,0 +1,40 @@
+[package]
+name = "batterylog"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "Low-power Windows service that logs battery history to append-only daily CSV, sealed nightly as .csv.zst"
+license = "MIT"
+repository = "https://github.com/AzaContrib/batterylog"
+
+[dependencies]
+zstd = "0.13"
+
+# Windows service host and power APIs: Windows targets only, so the
+# portable core (writer, config, sealing) builds and tests anywhere.
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Unconditional: build scripts compile for the host, and a
+# target-cfg build-dependency is not linked into them when
+# cross-compiling. build.rs only invokes it for Windows targets.
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

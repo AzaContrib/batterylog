@@ -1,0 +1,62 @@
+name: Update
+
+# Manual "Run workflow" button in the Actions tab (or push a v* tag):
+# rebuilds the x86_64 + ARM64 exes and the dual-arch installer, then
+# refreshes the rolling "latest" GitHub Release. Stable download URLs:
+#   https://github.com/AzaContrib/batterylog/releases/latest/download/batterylog-setup.exe
+#   https://github.com/AzaContrib/batterylog/releases/latest/download/batterylog-x86_64.exe
+#   https://github.com/AzaContrib/batterylog/releases/latest/download/batterylog-arm64.exe
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add Windows targets
+        run: rustup target add x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm
+      - name: Install MinGW-w64 (x86_64) and NSIS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nsis
+      - name: Install LLVM-MinGW (ARM64 toolchain)
+        run: |
+          curl -fsSL -o /tmp/llvm-mingw.tar.xz \
+            https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64.tar.xz
+          tar -xf /tmp/llvm-mingw.tar.xz -C /tmp
+      - name: Build x86_64 + ARM64 exes and dual-arch installer
+        env:
+          LLVM_MINGW_BIN: /tmp/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64/bin
+        run: |
+          ./installer/build.sh
+          cargo test
+      - name: Publish rolling "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          SHORT_SHA=${GITHUB_SHA::7}
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest \
+            dist/batterylog-setup.exe \
+            dist/batterylog-x86_64.exe \
+            dist/batterylog-arm64.exe \
+            --target "$GITHUB_SHA" \
+            --title "BatteryLog latest (v${VERSION} @ ${SHORT_SHA})" \
+            --notes "Rolling build of \`${GITHUB_SHA}\` ($(date -u +%Y-%m-%dT%H:%M:%SZ)).
+
+          - **batterylog-setup.exe** — dual-arch installer (installs the native x86_64 or ARM64 binary)
+          - **batterylog-x86_64.exe** — standalone Windows x86_64
+          - **batterylog-arm64.exe** — standalone Windows ARM64
+
+          Re-run via **Actions → Update → Run workflow**." \
+            --latest

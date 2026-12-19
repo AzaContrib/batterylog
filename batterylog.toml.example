@@ -1,0 +1,23 @@
+# batterylog configuration. Keys are case-sensitive; # starts a comment.
+# `batterylog.exe install` writes this file to %ProgramData%\BatteryLog\
+# (or copy it next to the exe as batterylog.toml).
+
+# Sampling interval in seconds (default 60). Lower = more disk/battery,
+# roughly linear: 10s produces ~6x the data of the 60s default.
+interval_secs = 60
+
+# Directory for daily CSV logs and sealed .csv.zst archives.
+# Relative paths are relative to this config file's directory.
+# Default: %ProgramData%\BatteryLog on Windows.
+# data_dir = logs
+
+# zstd level used when sealing a finished day (1..19, default 3).
+# Runs once per day on ~60 KB of CSV; even level 19 costs well under
+# a second of CPU per day.
+zstd_level = 3
+
+# Flush (fsync) after every sample. Default false: one write() per
+# sample into the OS page cache is enough -- the OS coalesces disk
+# writes itself, and a power cut loses at most the last minutes of
+# buffered lines. True costs a storage wake-up every sample.
+sync_on_write = false
