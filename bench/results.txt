@@ -1,0 +1,16 @@
+samples: 31146 over 31d (suspend gaps included); mean 1005/day
+format                                            31 days  per-month(30d)  per-year
+CSV plain (no roll)                 1,768,516 B    1.77 MB   56.8 B/rec    1.71 MB         20.8 MB
+Binary 28B plain (no roll)            872,088 B    0.87 MB   28.0 B/rec    0.84 MB         10.3 MB
+CSV+zstd-3 monthly roll               393,511 B    0.39 MB   12.6 B/rec    0.38 MB          4.6 MB
+CSV+zstd-3 daily roll                 373,440 B    0.37 MB   12.0 B/rec    0.36 MB          4.4 MB
+CSV+zstd-19 monthly roll              215,950 B    0.22 MB    6.9 B/rec    0.21 MB          2.5 MB
+CSV+zstd-19 daily roll                220,032 B    0.22 MB    7.1 B/rec    0.21 MB          2.6 MB
+Binary+zstd-3 monthly roll            258,068 B    0.26 MB    8.3 B/rec    0.25 MB          3.0 MB
+Binary+zstd-3 daily roll              250,720 B    0.25 MB    8.0 B/rec    0.24 MB          3.0 MB
+Binary+zstd-19 monthly roll           232,575 B    0.23 MB    7.5 B/rec    0.23 MB          2.7 MB
+Binary+zstd-19 daily roll             232,466 B    0.23 MB    7.5 B/rec    0.22 MB          2.7 MB
+
+one day: csv=59,811B csv.zst@3=12,212B bin.zst@3=8,342B (+~30-60B zstd frame overhead/file)
+at a 10s interval instead (6x samples, same awake hours): csv~10.6MB csv.zst@3~2.4MB (linear)
+10s interval, 31d: samples=186,876
