@@ -6,34 +6,50 @@ use crate::timeutil::Date;
 use std::io;
 use std::path::Path;
 
-/// Load all records from `<dir>/*.csv` and `<dir>/*.csv.zst`,
-/// sorted by timestamp. Header/torn/malformed lines are skipped;
-/// a missing directory yields an empty history (fresh install).
-pub fn load_records(dir: &Path) -> io::Result<Vec<BatteryRecord>> {
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
-    let mut paths: Vec<std::path::PathBuf> = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
+/// Read newest UTC days first so a short range does not require
+/// decompressing the entire archive. An empty newest file (during
+/// rollover) must not move the anchor away from the last real sample.
+pub fn load_records(dir: &Path, days: u32) -> io::Result<Vec<BatteryRecord>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
         let path = entry?.path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if name.ends_with(".csv") || name.ends_with(".csv.zst") {
             paths.push(path);
         }
     }
-    paths.sort();
+    paths.sort_unstable();
     let mut records = Vec::new();
-    for path in &paths {
-        let mut bytes = Vec::new();
+    let mut bytes = Vec::new();
+    let mut cutoff_date: Option<String> = None;
+    for path in paths.iter().rev() {
+        if let Some(cutoff) = &cutoff_date {
+            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                if name.get(10..11) == Some(".")
+                    && name.get(..10).is_some_and(|d| d < cutoff.as_str())
+                {
+                    continue;
+                }
+            }
+        }
+        bytes.clear();
         // An unreadable day (e.g. being sealed right now) is skipped,
         // not fatal to the whole history.
         if crate::logfile::cat(path, &mut bytes).is_err() {
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
-        for line in text.lines() {
-            if let Some(rec) = BatteryRecord::parse_csv_line(line) {
-                records.push(rec);
+        records.extend(text.lines().filter_map(BatteryRecord::parse_csv_line));
+        if days != 0 && cutoff_date.is_none() {
+            if let Some(end) = records.iter().map(|r| r.ts_unix).max() {
+                cutoff_date = Some(
+                    crate::timeutil::date_from_unix(end - i64::from(days) * 86_400).to_string(),
+                );
             }
         }
     }
@@ -44,36 +60,15 @@ pub fn load_records(dir: &Path) -> io::Result<Vec<BatteryRecord>> {
 /// Records from the last `days` days of *recorded* data (anchored at
 /// the latest sample, so a service stopped months ago still shows
 /// its final month). `days == 0` means all records.
-pub fn window(records: &[BatteryRecord], days: u32) -> Vec<BatteryRecord> {
-    if days == 0 || records.is_empty() {
-        return records.to_vec();
-    }
-    let anchor = records.last().unwrap().ts_unix;
-    let cutoff = anchor - (days as i64) * 86_400;
-    records
-        .iter()
-        .filter(|r| r.ts_unix >= cutoff)
-        .copied()
-        .collect()
+pub fn window(records: &[BatteryRecord], days: u32) -> &[BatteryRecord] {
+    let Some(latest) = records.last().filter(|_| days != 0) else {
+        return records;
+    };
+    let cutoff = latest.ts_unix - i64::from(days) * 86_400;
+    &records[records.partition_point(|r| r.ts_unix < cutoff)..]
 }
 
-/// Evenly stride-sample to at most `max` records (for chart paths:
-/// a year at 1/min is 525k points, a chart needs ~1k).
-pub fn stride(records: &[BatteryRecord], max: usize) -> Vec<BatteryRecord> {
-    if records.len() <= max || max == 0 {
-        return records.to_vec();
-    }
-    let step = records.len().div_ceil(max);
-    let mut out: Vec<BatteryRecord> = records.iter().step_by(step).copied().collect();
-    if let (Some(last), Some(latest)) = (out.last().copied(), records.last().copied()) {
-        if last.ts_unix != latest.ts_unix {
-            out.push(latest);
-        }
-    }
-    out
-}
-
-#[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize)]
 pub struct DaySummary {
     pub date: Date,
     pub samples: usize,
@@ -185,9 +180,23 @@ pub struct DischargeEstimate {
     pub hours_to_8pct: Option<f64>,
 }
 
+/// Measured energy above 8% in mWh. Older rows may have only the
+/// percentage and full-charge capacity, not a remaining capacity.
+pub fn energy_above_reserve(row: &BatteryRecord) -> Option<f64> {
+    let full = f64::from(row.full_charge_mwh.filter(|n| *n > 0)?);
+    let remaining = row
+        .capacity_mwh
+        .map(f64::from)
+        .or_else(|| row.percent_x10.map(|p| full * f64::from(p) / 1000.0))?;
+    Some((remaining - full * 0.08).max(0.0))
+}
+
 /// Trailing-window discharge estimates anchored at the latest
 /// sample (records sorted by timestamp). Windows are in seconds.
-pub fn current_discharge(records: &[BatteryRecord], windows_secs: &[u64]) -> Vec<DischargeEstimate> {
+pub fn current_discharge(
+    records: &[BatteryRecord],
+    windows_secs: &[u64],
+) -> Vec<DischargeEstimate> {
     let Some(latest) = records.last() else {
         return windows_secs
             .iter()
@@ -199,22 +208,7 @@ pub fn current_discharge(records: &[BatteryRecord], windows_secs: &[u64]) -> Vec
             .collect();
     };
     let anchor = latest.ts_unix;
-    // Energy (mWh) above 8% of full-charge capacity. Prefer the
-    // measured remaining capacity; fall back to percent × full when
-    // capacity_mwh is absent (older/partial rows).
-    let full = latest.full_charge_mwh;
-    let remaining = latest.capacity_mwh.or_else(|| {
-        let full = full?;
-        let pct_x10 = latest.percent_x10? as u64;
-        Some((full as u64 * pct_x10 / 1000) as u32)
-    });
-    let energy_above_8pct = match (remaining, full) {
-        (Some(rem), Some(full)) => {
-            let target = (full as f64) * 0.08;
-            Some((rem as f64 - target).max(0.0))
-        }
-        _ => None,
-    };
+    let energy_above_8pct = energy_above_reserve(latest);
     windows_secs
         .iter()
         .map(|&window_secs| {
@@ -248,41 +242,72 @@ pub fn current_discharge(records: &[BatteryRecord], windows_secs: &[u64]) -> Vec
         .collect()
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Overview {
-    pub samples: usize,
-    pub days: usize,
-    pub latest: Option<BatteryRecord>,
-    pub ac_share: Option<f64>,
-    /// Full-charge capacity at the start/end of the window, and
-    /// the change (wear trend; designed capacity is not recorded,
-    /// so this is a delta, not a health percentage).
-    pub full_first_mwh: Option<u32>,
-    pub full_last_mwh: Option<u32>,
+#[derive(serde::Serialize)]
+struct Estimate {
+    minutes: u64,
+    watts: Option<f64>,
+    hours: Option<f64>,
 }
 
-impl Overview {
-    pub fn full_delta_mwh(&self) -> Option<i64> {
-        match (self.full_first_mwh, self.full_last_mwh) {
-            (Some(a), Some(b)) => Some(b as i64 - a as i64),
-            _ => None,
-        }
-    }
+#[derive(serde::Serialize)]
+struct Dashboard<'a> {
+    start: i64,
+    end: i64,
+    interval: u64,
+    latest: Option<&'a BatteryRecord>,
+    samples: usize,
+    ac_share: Option<f64>,
+    full_first_mwh: Option<u32>,
+    full_last_mwh: Option<u32>,
+    estimates: Vec<Estimate>,
+    daily: Vec<DaySummary>,
+    #[serde(serialize_with = "serialize_points")]
+    points: &'a [BatteryRecord],
 }
 
-pub fn overview(records: &[BatteryRecord]) -> Overview {
-    Overview {
-        samples: records.len(),
-        days: {
-            let mut dates: Vec<Date> = records.iter().map(|r| r.date()).collect();
-            dates.dedup();
-            dates.len()
-        },
-        latest: records.last().copied(),
-        ac_share: share(records.iter().map(|r| r.ac_online)),
-        full_first_mwh: records.iter().find_map(|r| r.full_charge_mwh),
-        full_last_mwh: records.iter().rev().find_map(|r| r.full_charge_mwh),
-    }
+// Send compact, full-resolution samples once. Zoom uses the original
+// readings, not a decimated preview or another round trip to disk.
+fn serialize_points<S: serde::Serializer>(
+    rows: &[BatteryRecord],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(
+        rows.iter()
+            .map(|r| (r.ts_unix, r.percent_x10, r.rate_mw, r.ac_online)),
+    )
+}
+
+pub fn dashboard_json(config: &crate::config::Config, days: u32) -> io::Result<String> {
+    let loaded = load_records(&config.data_dir, days)?;
+    let rows = window(&loaded, days);
+    let latest = rows.last();
+    let end = latest.map_or(0, |r| r.ts_unix);
+    let start = if days == 0 {
+        rows.first().map_or(end, |r| r.ts_unix)
+    } else {
+        end - i64::from(days) * 86_400
+    };
+    let data = Dashboard {
+        start,
+        end,
+        interval: config.interval_secs,
+        latest,
+        samples: rows.len(),
+        ac_share: share(rows.iter().map(|r| r.ac_online)),
+        full_first_mwh: rows.iter().find_map(|r| r.full_charge_mwh),
+        full_last_mwh: rows.iter().rev().find_map(|r| r.full_charge_mwh),
+        estimates: current_discharge(rows, &[60, 300, 900])
+            .into_iter()
+            .map(|estimate| Estimate {
+                minutes: estimate.window_secs / 60,
+                watts: estimate.avg_discharge_mw.map(|mw| mw / 1000.0),
+                hours: estimate.hours_to_8pct,
+            })
+            .collect(),
+        daily: daily_summaries(rows),
+        points: rows,
+    };
+    Ok(serde_json::to_string(&data)?)
 }
 
 #[cfg(test)]
@@ -337,7 +362,10 @@ mod tests {
     fn current_discharge_on_ac_or_at_target() {
         // Charging / on AC (positive Windows rates): no discharge
         // rate -> no average, no ETA.
-        let ac = vec![rec(100_000, 800, true, 20_000), rec(100_060, 805, true, 18_000)];
+        let ac = vec![
+            rec(100_000, 800, true, 20_000),
+            rec(100_060, 805, true, 18_000),
+        ];
         let out = current_discharge(&ac, &[60]);
         assert_eq!(out[0].avg_discharge_mw, None);
         assert_eq!(out[0].hours_to_8pct, None);
@@ -349,7 +377,9 @@ mod tests {
         assert_eq!(out[0].hours_to_8pct, Some(0.0));
         // No records at all -> all None.
         let out = current_discharge(&[], &[60, 300]);
-        assert!(out.iter().all(|e| e.avg_discharge_mw.is_none() && e.hours_to_8pct.is_none()));
+        assert!(out
+            .iter()
+            .all(|e| e.avg_discharge_mw.is_none() && e.hours_to_8pct.is_none()));
         // Missing capacity falls back to percent × full.
         let mut no_cap = rec(100_000, 500, false, -10_000); // 50% of 70k = 35k
         no_cap.capacity_mwh = None;
@@ -372,19 +402,11 @@ mod tests {
     }
 
     #[test]
-    fn stride_bounds_points_and_keeps_last() {
-        let rs: Vec<_> = (0..10_000).map(|i| rec(i * 60, 50, false, 1)).collect();
-        let s = stride(&rs, 500);
-        assert!(s.len() <= 501);
-        assert_eq!(s.last().unwrap().ts_unix, rs.last().unwrap().ts_unix);
-    }
-
-    #[test]
     fn daily_summary_math() {
         let rs = vec![
             rec(1_700_000_000, 800, false, -10_000), // 2023-11-14, discharging
             rec(1_700_000_060, 790, false, -8_000),
-            rec(1_700_000_120, 900, true, 20_000), // charging
+            rec(1_700_000_120, 900, true, 20_000),   // charging
             rec(1_700_006_400, 700, false, -12_000), // 2023-11-15
         ];
         let days = daily_summaries(&rs);
@@ -398,9 +420,6 @@ mod tests {
         assert!((d.ac_share.unwrap() - 1.0 / 3.0).abs() < 1e-9);
         assert_eq!(d.avg_discharge_mw, Some(9_000.0));
         assert_eq!(d.avg_charge_mw, Some(20_000.0));
-        let ov = overview(&rs);
-        assert_eq!(ov.days, 2);
-        assert_eq!(ov.full_delta_mwh(), Some(0));
     }
 
     #[test]
@@ -427,7 +446,7 @@ mod tests {
         std::fs::write(dir.join("errors.log"), "noise").unwrap();
         std::fs::write(dir.join("batterylog.toml"), "noise").unwrap();
 
-        let loaded = load_records(&dir).unwrap();
+        let loaded = load_records(&dir, 1).unwrap();
         assert_eq!(loaded.len(), 2);
         assert_eq!(loaded[1].percent_x10, Some(850));
         std::fs::remove_dir_all(&dir).unwrap();

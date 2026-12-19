@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "BatteryLog",
+  "identifier": "org.azacontrib.batterylog",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "title": "BatteryLog",
+      "width": 1020, "height": 760,
+      "minWidth": 380, "minHeight": 480,
+      "center": true
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": { "active": false, "icon": ["assets/battery.ico", "assets/battery.png"] }
+}

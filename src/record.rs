@@ -9,9 +9,10 @@ use std::fmt::Write as _;
 
 pub const CSV_HEADER: &str = "timestamp_utc,percent_x10,ac_online,charging,discharging,rate_mw,capacity_mwh,full_charge_mwh,seconds_remaining\n";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct BatteryRecord {
     /// Seconds since Unix epoch (UTC). Timezone-invariant by construction.
+    #[serde(rename = "timestamp_utc", serialize_with = "serialize_utc")]
     pub ts_unix: i64,
     /// Charge percent x10 (870 = 87.0%).
     pub percent_x10: Option<u16>,
@@ -27,6 +28,12 @@ pub struct BatteryRecord {
     pub full_charge_mwh: Option<u32>,
     /// Estimated seconds remaining when discharging.
     pub seconds_remaining: Option<u32>,
+}
+
+fn serialize_utc<S: serde::Serializer>(seconds: &i64, serializer: S) -> Result<S::Ok, S::Error> {
+    let mut timestamp = String::with_capacity(20);
+    format_rfc3339_utc(*seconds, &mut timestamp);
+    serializer.serialize_str(&timestamp)
 }
 
 impl BatteryRecord {
@@ -128,10 +135,7 @@ mod tests {
         };
         let mut s = String::new();
         r.write_csv(&mut s);
-        assert_eq!(
-            s,
-            "2023-11-14T22:13:20Z,870,0,0,1,7420,60900,70000,29700\n"
-        );
+        assert_eq!(s, "2023-11-14T22:13:20Z,870,0,0,1,7420,60900,70000,29700\n");
     }
 
     #[test]
@@ -162,8 +166,14 @@ mod tests {
         r.write_csv(&mut s);
         assert_eq!(BatteryRecord::parse_csv_line(&s), Some(r));
         assert_eq!(BatteryRecord::parse_csv_line(CSV_HEADER), None);
-        assert_eq!(BatteryRecord::parse_csv_line("2023-11-14T22:13:20Z,87x,0,0,1,0,0,0,\n"), None);
-        assert_eq!(BatteryRecord::parse_csv_line("2023-11-14T22:13:20Z,870,0\n"), None);
+        assert_eq!(
+            BatteryRecord::parse_csv_line("2023-11-14T22:13:20Z,87x,0,0,1,0,0,0,\n"),
+            None
+        );
+        assert_eq!(
+            BatteryRecord::parse_csv_line("2023-11-14T22:13:20Z,870,0\n"),
+            None
+        );
         assert_eq!(BatteryRecord::parse_csv_line(""), None);
     }
 

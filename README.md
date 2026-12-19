@@ -4,8 +4,8 @@
 
 A low-power Windows service that records battery history forever:
 one sample per minute (configurable), append-only, in your local
-`%ProgramData%\BatteryLog` directory. One 1.8 MB `.exe`, no runtime
-dependencies, no network.
+`%ProgramData%\BatteryLog` directory. The service runs without a UI.
+The optional desktop dashboard uses the system WebView2 runtime.
 
 ```
 %ProgramData%\BatteryLog\
@@ -40,6 +40,11 @@ over an existing install upgrades in place: it stops and removes
 the old service (wherever it was registered from), waits until it
 is fully gone, then installs the new one.
 
+Open **BatteryLog Tray** from Start after setup, or sign in again.
+Setup does not launch the tray with administrator privileges. If the
+WebView2 runtime is missing, interactive setup offers to open Microsoft's
+runtime download page. Silent setup (`/S`) skips that prompt.
+
 Manual alternative, from an elevated terminal with the exe in a
 permanent location (the service registers that exact path):
 
@@ -56,63 +61,41 @@ Then edit `%ProgramData%\BatteryLog\batterylog.toml` and
 No install needed for a quick look: `.\batterylog.exe run` runs in
 the foreground until Ctrl-C.
 
-## Tray icon
+## Tray and desktop dashboard
 
-`batterylog.exe tray` (also autostarted by the installer) puts a
-battery icon by the clock: fill level mirrors the latest charge
-(amber <20%, red <10%), tooltip shows charge/status/service state.
-Clicking the tray icon opens the dashboard panel (starts the local
-dashboard server inside the tray process). Right-click menu:
-**View panel**, grayed `BatteryLog v<version>`, Start/Stop service
-(UAC prompt), **Open logs folder**, current service state,
-**Exit tray**. Exiting the tray never stops the service.
-Only one tray instance runs per session.
+The tray displays the battery rate rounded to whole watts, not power
+at the wall. Green means discharging, amber means charging, and `--`
+means Windows did not report a rate. The tray checks every 15 seconds
+and on power changes without writing additional samples to the log.
 
-## Dashboard (browser UI)
+Click once for charge, status, precise wattage and, while discharging,
+time to 8% at the current rate. Right-click for service controls, the
+logs folder, **Check for updates**, or **Exit tray**. The update check
+contacts GitHub only when selected and offers to open the official
+release page; it does not download or install anything automatically.
+Closing the panel or tray leaves logging running.
 
-```powershell
-.\batterylog.exe serve            # http://127.0.0.1:8787/  (--port N, --open to launch the browser)
-```
+Choose **View panel** or use the Start menu dashboard shortcut. From a
+terminal, `batterylog.exe panel` opens the same Tauri window. No web
+server runs in desktop mode. If [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
+is missing, install the Evergreen runtime or use the browser option below.
 
-Shows stat cards (latest charge/status, samples, AC share,
-full-charge capacity trend), a **Current discharge** table (average
-discharge rate over the trailing 1 / 5 / 15 minutes and estimated
-time to 8% charge at each of those rates), battery-level and
-charge/discharge-rate charts, a full-charge-capacity wear trend, and
-a daily summary table.
-Range buttons: 1d / 7d / 30d / 90d / 1y / All. When the selected
-range is longer than the recorded history, the chart x-axis still
-spans the full range with the unrecorded left portion blank. Charts
-are server-rendered SVG (points are down-sampled; hover for exact
-samples) — no JavaScript framework, no CDN, works offline and with
-JS disabled. `GET /api/data.json?days=30` serves the same records as
-JSON. Data is re-read on every request, so refreshing shows the
-latest minute.
+- Select battery level, power or full-charge capacity to examine one trend
+  at a time. The design adapts the [Open Design Modern guide](https://open-design.ai/plugins/design-system-modern/).
+- Choose a time range, then drag across the chart to zoom into a shorter
+  period. Reset the zoom to restore the whole range. Times are UTC;
+  ranges end at the latest sample, with unrecorded time left blank.
+- The discharge estimates use the trailing 1, 5 and 15 minutes of samples
+  and show time to 8% at each average rate. Daily summaries are also available.
 
-`serve` binds `127.0.0.1` only (hardcoded), runs as the invoking
-user — never as the SYSTEM service — and listens only while the
-command runs (Ctrl-C stops it). Any local process can fetch it, the
-same trust level as reading the log files directly; there is no
-authentication because there is no network exposure.
+### Browser option
 
-### Why not Tauri?
-
-| | Local web UI (shipped) | Tauri desktop app | Static HTML report |
-|---|---|---|---|
-| Extra install | none — same 1.8 MB exe | + WebView2 runtime (preinstalled on Win11, maybe not Win10), app bundle/installer, icon, updater plumbing | none |
-| Build chain | `cargo build` (already required) | + Node/npm frontend toolchain, Tauri CLI, likely MSVC-only targets (no MinGW cross build) | `cargo build` |
-| While idle | nothing running | nothing if closed; tray helper if you add one | nothing |
-| Security surface | loopback port, only while running | IPC bridge, no port | none (a file) |
-| Offline | yes | yes | yes |
-| Appears when | you run `serve` (or `--open`) | icon click / auto-start if configured | you generate + open it |
-| Cost to build here | std-only HTTP (713 lines incl. tests), tested headless | days of toolchain wrangling to gain a window border | trivial once the renderer exists |
-
-For a read-mostly dashboard opened occasionally, Tauri buys a
-native window and tray integration at the price of a second
-toolchain and a runtime dependency. The shipped renderer is
-deliberately structured (pure `handle()` routing core + data API)
-so a future Tauri shell can wrap the same frontend if tray/auto-open
-ever matter — the logger service itself stays untouched either way.
+`batterylog.exe serve --open` serves the same offline UI on
+`http://127.0.0.1:8787/` until Ctrl-C. The loopback server is not
+authenticated: other processes on this computer can read history while
+it runs. `GET /api/data.json?days=30` returns the raw records. Pass
+`days=0` for all recorded history. The desktop window and browser both
+use embedded assets and require no CDN or external API.
 
 ## Configuration
 
@@ -211,48 +194,24 @@ level 3 and bounds both the hot file and any loss to one day.
 
 ## Build
 
-On Windows: `cargo build --release` → `target\release\batterylog.exe`.
+On Windows with the MSVC toolchain: `cargo build --release` →
+`target\release\batterylog.exe`. Tauri includes the dashboard directly;
+there is no Node or separate frontend build step.
 
-Cross-compile from Linux (MinGW-w64 required; config in
-`.cargo/config.toml`):
-
-```bash
-rustup target add x86_64-pc-windows-gnu
-cargo build --release --target x86_64-pc-windows-gnu
-# -> target/x86_64-pc-windows-gnu/release/batterylog.exe (1.7 MB, single file)
-
-# ARM64 (needs LLVM-MinGW on PATH; see installer/build.sh):
-rustup target add aarch64-pc-windows-gnullvm
-CC_aarch64_pc_windows_gnullvm=aarch64-w64-mingw32-clang \
-CXX_aarch64_pc_windows_gnullvm=aarch64-w64-mingw32-clang++ \
-AR_aarch64_pc_windows_gnullvm=aarch64-w64-mingw32-ar \
-WINDRES=$PWD/tools/windres-aarch64.sh \
-RUSTFLAGS="-C linker=$PWD/tools/linker-aarch64.py" \
-  cargo build --release --target aarch64-pc-windows-gnullvm
-# -> target/aarch64-pc-windows-gnullvm/release/batterylog.exe (native ARM64)
-```
-
-Installer (`dist/batterylog-setup.exe`, ~1.1 MB) via NSIS — needs
-`makensis` (NSIS 3.x) and LLVM-MinGW. It is dual-arch: it embeds both
-binaries, detects x86_64 vs ARM64 (including under WOW64), and
-installs the native one; on ARM64 the old x86_64 install is replaced
-in place (no more emulation):
+For the dual-architecture installer on Linux, install `clang`, `llvm`,
+`lld`, `nsis` and [cargo-xwin](https://github.com/rust-cross/cargo-xwin).
+The first cross-build downloads Microsoft's CRT and SDK.
 
 ```bash
-./installer/build.sh         # builds both arches + makensis installer/batterylog.nsi
-# -> dist/batterylog-setup.exe + dist/batterylog-{x86_64,arm64}.exe
+rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+./installer/build.sh
+# dist/batterylog-setup.exe and dist/batterylog-{x86_64,arm64}.exe
 ```
 
-CI (`.github/workflows/build.yml`) runs `cargo test` and builds both
-Windows arches + the dual-arch installer on every push and PR, uploading
-the three `.exe`s as run artifacts. `.github/workflows/update.yml`
-(the **Update** button under Actions) rebuilds the same three files and
-republishes the rolling `latest` release.
-
-`cargo test` runs the portable core (time conversion, config
-parsing, append/roll/seal, stop-signal) on any OS. The Windows-only
-code is type-checked by the cross build and was smoke-run under Wine
-(battery fields degrade gracefully when no battery is present).
+`cargo test --no-default-features` exercises the portable core and web
+API without requiring a desktop environment. For local UI development on
+Linux, install GTK 3 and WebKitGTK 4.1 development libraries and use
+`cargo run -- panel --data-dir PATH` with an existing log directory.
 
 ## Limitations
 

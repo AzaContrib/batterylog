@@ -9,13 +9,17 @@ mod analysis;
 mod battery;
 mod config;
 mod logfile;
+#[cfg(feature = "desktop")]
+mod panel;
 mod record;
 mod timeutil;
+#[cfg(any(all(windows, feature = "desktop"), test))]
+mod update;
 mod web;
 
 #[cfg(windows)]
 mod service;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "desktop"))]
 mod tray;
 
 use config::Config;
@@ -37,9 +41,11 @@ Usage:
   batterylog install     Register the BatteryLog Windows service (admin).
   batterylog uninstall   Remove the service (logs are kept).
   batterylog start|stop|status
-  batterylog tray [--config PATH] [--data-dir PATH] [--port 8787]
-      Tray icon (Windows): dashboard/logs/service controls. The installer
-      also launches this at logon. Exiting the tray never stops the service.
+  batterylog tray [--config PATH] [--data-dir PATH]
+      Windows tray wattage: click for a summary, right-click for controls.
+      Exiting the tray never stops the service.
+  batterylog panel [--config PATH] [--data-dir PATH]
+      Open the desktop dashboard. No local web server required.
   batterylog serve [--config PATH] [--data-dir PATH] [--port 8787] [--open]
       Dashboard in your browser at http://127.0.0.1:8787/ (loopback only,
       runs only while this command runs; Ctrl-C to stop).
@@ -118,11 +124,7 @@ impl StopSignal {
 // ---------------------------------------------------------------------
 
 pub fn run_loop(cfg: &Config, stop: &StopSignal) {
-    let mut log = DailyLog::new(
-        cfg.data_dir.clone(),
-        cfg.zstd_level,
-        cfg.sync_on_write,
-    );
+    let mut log = DailyLog::new(cfg.data_dir.clone(), cfg.zstd_level, cfg.sync_on_write);
     // Seal any days left hot by a crash / long suspend before starting.
     let today = battery::sample_now().date();
     if let Err(e) = log.seal_stale(today) {
@@ -192,12 +194,15 @@ fn real_main() -> i32 {
         };
     }
 
-    let cmd = args.first().map(|s| s.as_str()).unwrap_or("run");
+    let cmd = args.first().map(|s| s.as_str()).unwrap_or("help");
     match cmd {
         "run" => cmd_run(&args[1..]),
         "cat" => cmd_cat(&args[1..]),
         "serve" => cmd_serve(&args[1..]),
-        "tray" => cmd_tray(&args[1..]),
+        #[cfg(all(windows, feature = "desktop"))]
+        "tray" => cmd_desktop("tray", &args[1..]),
+        #[cfg(feature = "desktop")]
+        "panel" => cmd_desktop("panel", &args[1..]),
         "version" | "--version" | "-V" => {
             println!("batterylog {VERSION}");
             0
@@ -292,6 +297,9 @@ fn parse_cli(args: &[String]) -> Result<CliOpts, String> {
 
 fn load_cfg(opts: &CliOpts) -> Result<Config, String> {
     let mut cfg = Config::load(opts.config.clone())?;
+    if let Some(n) = opts.interval_secs {
+        cfg.interval_secs = n;
+    }
     if let Some(d) = &opts.data_dir {
         cfg.data_dir = if d.is_absolute() {
             d.clone()
@@ -309,13 +317,10 @@ fn cmd_run(args: &[String]) -> i32 {
         Ok(o) => o,
         Err(e) => return err2(&e),
     };
-    let mut cfg = match load_cfg(&opts) {
+    let cfg = match load_cfg(&opts) {
         Ok(c) => c,
         Err(e) => return err2(&e),
     };
-    if let Some(n) = opts.interval_secs {
-        cfg.interval_secs = n;
-    }
 
     eprintln!(
         "batterylog: logging to {} every {}s (UTC timestamps; Ctrl-C to stop)",
@@ -340,28 +345,58 @@ fn cmd_serve(args: &[String]) -> i32 {
         Ok(c) => c,
         Err(e) => return err2(&e),
     };
-    match web::serve(&cfg.data_dir, opts.port, opts.open) {
+    match web::serve(cfg, opts.port, opts.open) {
         Ok(()) => 0,
         Err(e) => err2(&format!("serve failed (port {} in use?): {e}", opts.port)),
     }
 }
 
-#[cfg(windows)]
-fn cmd_tray(args: &[String]) -> i32 {
-    let opts = match parse_cli(args) {
-        Ok(o) => o,
-        Err(e) => return err2(&e),
-    };
-    let cfg = match load_cfg(&opts) {
-        Ok(c) => c,
-        Err(e) => return err2(&e),
-    };
-    tray::run_tray(&cfg, opts.port)
+#[cfg(feature = "desktop")]
+fn cmd_desktop(cmd: &str, args: &[String]) -> i32 {
+    let result = parse_cli(args)
+        .and_then(|opts| load_cfg(&opts))
+        .and_then(|cfg| match cmd {
+            #[cfg(windows)]
+            "tray" => Ok(tray::run_tray(&cfg)),
+            _ => panel::run(cfg).map(|_| 0),
+        });
+    match result {
+        Ok(code) => code,
+        Err(error) => {
+            #[cfg(windows)]
+            {
+                use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+                let message = windows::core::HSTRING::from(&error);
+                unsafe {
+                    let _ = MessageBoxW(
+                        None,
+                        &message,
+                        windows::core::w!("BatteryLog"),
+                        MB_ICONERROR,
+                    );
+                }
+            }
+            err2(&error)
+        }
+    }
 }
 
-#[cfg(not(windows))]
-fn cmd_tray(_args: &[String]) -> i32 {
-    err2("`tray` requires Windows (the service build is Windows-only)")
+// A separate process keeps the WebView and its event loop out of the
+// tray and service. Closing the window releases its resources completely.
+#[cfg(all(windows, feature = "desktop"))]
+fn open_panel(cfg: &Config) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        .arg("panel")
+        .arg("--data-dir")
+        .arg(&cfg.data_dir)
+        .arg("--interval-secs")
+        .arg(cfg.interval_secs.to_string())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Opening panel: {e}"))
 }
 
 fn cmd_cat(args: &[String]) -> i32 {

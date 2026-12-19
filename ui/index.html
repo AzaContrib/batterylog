@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f4ee" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1613" media="(prefers-color-scheme: dark)">
+  <title>BatteryLog</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./chart.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to dashboard</a>
+
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2.5" y="7.5" width="16.5" height="9" rx="2.6" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M21.5 10.4v3.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <rect x="5.6" y="10.4" width="4.6" height="3.2" rx="1" fill="currentColor"/>
+        </svg>
+        <h1>BatteryLog</h1>
+      </div>
+      <div class="freshness">
+        <span id="last-sample" class="last-sample">Loading battery history…</span>
+        <button id="refresh" class="icon-btn" type="button" aria-label="Refresh battery data" title="Refresh">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 11.5A8 8 0 1 1 17.7 6"/>
+            <path d="M20 4.5v6h-6"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <div id="notice" class="notice" role="alert" hidden>
+        <div class="notice-copy">
+          <p id="notice-title" class="notice-title"></p>
+          <p id="notice-detail" class="notice-detail"></p>
+        </div>
+        <button id="notice-retry" class="text-btn" type="button">Try again</button>
+      </div>
+
+      <section id="hero" class="hero" data-state="unknown" aria-label="Current battery status">
+        <div class="hero-main">
+          <p class="eyebrow">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-label" class="eyebrow-state">Loading</span>
+            <span id="status-note" class="eyebrow-note"></span>
+          </p>
+          <div id="level" class="level is-missing" role="img" aria-label="Charge level unavailable">
+            <span id="level-value" class="level-value">—</span>
+            <span id="level-unit" class="level-unit" aria-hidden="true" hidden>%</span>
+          </div>
+          <p id="capacity-line" class="capacity-line">Reading battery history…</p>
+          <div id="meter" class="meter" role="meter" aria-label="Charge level" aria-valuemin="0" aria-valuemax="100" hidden>
+            <div id="meter-fill" class="meter-fill"></div>
+          </div>
+        </div>
+
+        <dl class="vitals">
+          <div id="power-vital" class="vital is-missing">
+            <dt>Power</dt>
+            <dd class="vital-line">
+              <span id="power-value" class="vital-value">—</span>
+              <span id="power-unit" class="vital-unit" hidden>W</span>
+            </dd>
+            <dd id="power-note" class="vital-note">Loading…</dd>
+          </div>
+          <div id="eta-vital" class="vital is-missing">
+            <dt id="eta-label">Time remaining</dt>
+            <dd class="vital-line">
+              <span id="eta-value" class="vital-value">—</span>
+            </dd>
+            <dd id="eta-note" class="vital-note"></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="projections" aria-labelledby="projections-heading">
+        <div class="projections-head">
+          <h2 id="projections-heading" class="kicker">Time to 8%</h2>
+          <p class="projections-sub">At recent discharge rates</p>
+        </div>
+        <ul id="estimates" class="estimates">
+          <li class="estimate" data-minutes="1">
+            <span class="estimate-window">1 min</span>
+            <span class="estimate-value is-missing" data-estimate="value">—</span>
+            <span class="estimate-note" data-estimate="note"></span>
+          </li>
+          <li class="estimate" data-minutes="5">
+            <span class="estimate-window">5 min</span>
+            <span class="estimate-value is-missing" data-estimate="value">—</span>
+            <span class="estimate-note" data-estimate="note"></span>
+          </li>
+          <li class="estimate" data-minutes="15">
+            <span class="estimate-window">15 min</span>
+            <span class="estimate-value is-missing" data-estimate="value">—</span>
+            <span class="estimate-note" data-estimate="note"></span>
+          </li>
+        </ul>
+      </section>
+
+      <section class="history" aria-labelledby="history-heading">
+        <div class="history-head">
+          <div class="history-title">
+            <h2 id="history-heading" class="section-title">History</h2>
+            <p id="history-sub" class="section-sub">Charge level · last 7 days</p>
+          </div>
+          <div class="history-controls">
+            <div class="control">
+              <span id="range-label" class="control-label">Range</span>
+              <div id="range-control" class="segmented" role="group" aria-labelledby="range-label">
+                <button type="button" data-days="1" aria-pressed="false" title="Last 24 hours" aria-label="Last 24 hours">1D</button>
+                <button type="button" data-days="7" aria-pressed="true" title="Last 7 days" aria-label="Last 7 days">7D</button>
+                <button type="button" data-days="30" aria-pressed="false" title="Last 30 days" aria-label="Last 30 days">30D</button>
+                <button type="button" data-days="90" aria-pressed="false" title="Last 90 days" aria-label="Last 90 days">90D</button>
+                <button type="button" data-days="365" aria-pressed="false" title="Last 365 days" aria-label="Last 365 days">1Y</button>
+                <button type="button" data-days="0" aria-pressed="false" title="All recorded history" aria-label="All recorded history">All</button>
+              </div>
+            </div>
+            <div class="control">
+              <span id="metric-label" class="control-label">Metric</span>
+              <div id="metric-control" class="segmented" role="group" aria-labelledby="metric-label">
+                <button type="button" data-metric="level" aria-pressed="true">Level</button>
+                <button type="button" data-metric="power" aria-pressed="false">Power</button>
+                <button type="button" data-metric="capacity" aria-pressed="false">Capacity</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <figure class="plot-figure">
+          <div id="chart-host" class="plot-host" aria-label="Battery history chart"></div>
+          <div id="chart-empty" class="plot-empty" role="status">
+            <p id="chart-empty-title" class="plot-empty-title">Loading history…</p>
+            <p id="chart-empty-note" class="plot-empty-note">Fetching recorded battery samples.</p>
+            <button id="chart-empty-action" class="text-btn" type="button" hidden>View all history</button>
+          </div>
+          <figcaption id="chart-caption" class="sr-only">Battery charge level for the last 7 days.</figcaption>
+        </figure>
+      </section>
+
+      <section class="details" aria-label="Battery details">
+        <details class="disclosure" id="summary-details">
+          <summary>
+            <span class="disclosure-title">Summary statistics</span>
+            <span id="summary-hint" class="disclosure-hint">Loading…</span>
+          </summary>
+          <dl id="summary-grid" class="stat-grid" hidden></dl>
+          <p id="summary-empty" class="disclosure-empty">Loading statistics…</p>
+        </details>
+        <details class="disclosure" id="daily-details">
+          <summary>
+            <span class="disclosure-title">Daily history</span>
+            <span id="daily-hint" class="disclosure-hint">Loading…</span>
+          </summary>
+          <div id="daily-wrap" class="table-wrap" tabindex="0" role="region" aria-label="Daily summary table" hidden>
+            <table class="daily-table">
+              <caption class="sr-only">Daily battery summary</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col">Level range</th>
+                  <th scope="col">Samples</th>
+                  <th scope="col">Net charge</th>
+                  <th scope="col">Avg discharge</th>
+                  <th scope="col">Avg charge</th>
+                  <th scope="col">On AC</th>
+                  <th scope="col">Full charge</th>
+                </tr>
+              </thead>
+              <tbody id="daily-body"></tbody>
+            </table>
+          </div>
+          <p id="daily-empty" class="disclosure-empty" hidden>Loading daily summaries…</p>
+        </details>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>Stored on this device only. <span id="interval-note">Readings are recorded locally.</span></p>
+    </footer>
+  </div>
+</body>
+</html>

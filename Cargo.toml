@@ -1,13 +1,21 @@
 [package]
 name = "batterylog"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-rust-version = "1.74"
+rust-version = "1.92"
 description = "Low-power Windows service that logs battery history to append-only daily CSV, sealed nightly as .csv.zst"
 license = "MIT"
 repository = "https://github.com/AzaContrib/batterylog"
 
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-build"]
+
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = "1"
+tauri = { version = "2.13", optional = true, default-features = false, features = ["wry", "x11", "custom-protocol", "compression", "common-controls-v6"] }
 zstd = "0.13"
 
 # Windows service host and power APIs: Windows targets only, so the
@@ -17,6 +25,7 @@ windows-service = "0.8"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_Power",
@@ -26,11 +35,8 @@ windows = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# Unconditional: build scripts compile for the host, and a
-# target-cfg build-dependency is not linked into them when
-# cross-compiling. build.rs only invokes it for Windows targets.
 [build-dependencies]
-winresource = "0.1"
+tauri-build = { version = "2.8", optional = true }
 
 [profile.release]
 opt-level = 3

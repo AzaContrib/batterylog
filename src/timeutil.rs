@@ -18,21 +18,13 @@ pub struct Date {
 
 impl std::fmt::Display for Date {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut s = String::with_capacity(10);
-        self.format_into(&mut s);
-        f.write_str(&s)
+        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
 }
 
-impl Date {
-    pub fn to_string(&self) -> String {
-        let mut s = String::with_capacity(10);
-        self.format_into(&mut s);
-        s
-    }
-
-    pub fn format_into(&self, out: &mut String) {
-        let _ = write!(out, "{:04}-{:02}-{:02}", self.year, self.month, self.day);
+impl serde::Serialize for Date {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
 }
 
@@ -92,12 +84,7 @@ pub fn parse_rfc3339_utc(s: &str) -> Option<i64> {
     };
     let (year, month, day) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
     let (hh, mm, ss) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || hh > 23
-        || mm > 59
-        || ss > 59
-    {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hh > 23 || mm > 59 || ss > 59 {
         return None;
     }
     Some(days_from_civil(year, month as u32, day as u32) * 86_400 + hh * 3600 + mm * 60 + ss)
@@ -111,7 +98,7 @@ pub fn date_from_unix(secs: i64) -> Date {
 
 /// Append `YYYY-MM-DDTHH:MM:SSZ` (UTC) for `secs` to `out`.
 pub fn format_rfc3339_utc(secs: i64, out: &mut String) {
-    date_from_unix(secs).format_into(out);
+    let _ = write!(out, "{}", date_from_unix(secs));
     let tod = secs.rem_euclid(86_400);
     let _ = write!(
         out,

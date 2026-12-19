@@ -6,16 +6,16 @@
 Unicode true
 
 !ifndef VERSION
-  !define VERSION "0.1.0"
+  !define VERSION "0.2.0"
 !endif
 !ifndef VERSION4
   !define VERSION4 "${VERSION}.0"
 !endif
 !ifndef SRCEXE_X64
-  !define SRCEXE_X64 "target\x86_64-pc-windows-gnu\release\batterylog.exe"
+  !define SRCEXE_X64 "target\x86_64-pc-windows-msvc\release\batterylog.exe"
 !endif
 !ifndef SRCEXE_ARM64
-  !define SRCEXE_ARM64 "target\aarch64-pc-windows-gnullvm\release\batterylog.exe"
+  !define SRCEXE_ARM64 "target\aarch64-pc-windows-msvc\release\batterylog.exe"
 !endif
 !ifndef ICONFILE
   !define ICONFILE "assets\battery.ico"
@@ -26,11 +26,12 @@ Unicode true
 
 !define PRODUCT_NAME "BatteryLog"
 !define PRODUCT_PUBLISHER "BatteryLog"
+!define WEBVIEW2_GUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+!define WEBVIEW2_URL "https://developer.microsoft.com/microsoft-edge/webview2/consumer/"
 
 Name "${PRODUCT_NAME} ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\BatteryLog"
-InstallDirRegKey HKLM "Software\BatteryLog" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
@@ -58,36 +59,84 @@ VIAddVersionKey "LegalCopyright" "MIT"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+Var ChosenArch
 Var ChosenExe
 
-Section "Install" SecMain
-  SectionIn RO
-  SetRegView 64
-
-  ; Extract both arch builds, then pick the native one. The x86
-  ; installer stub runs under WOW64 on both x64 and ARM64 Windows;
-  ; PROCESSOR_ARCHITEW6432 carries the real machine arch there.
-  SetOutPath "$TEMP\BatteryLogSetup"
-  File "/oname=batterylog-x86_64.exe" "${SRCEXE_X64}"
-  File "/oname=batterylog-aarch64.exe" "${SRCEXE_ARM64}"
-
-  ReadEnvStr $R1 "PROCESSOR_ARCHITECTURE"
-  StrCpy $ChosenExe ""
+Function .onInit
+  ; Pick the native architecture. A 32-bit NSIS stub runs under WOW64
+  ; on both x64 and ARM64 Windows; PROCESSOR_ARCHITEW6432 carries the
+  ; real machine arch there, and PROCESSOR_ARCHITECTURE is the fallback
+  ; for a 64-bit stub or non-WOW64 environments.
+  ReadEnvStr $R1 "PROCESSOR_ARCHITEW6432"
+  ${If} $R1 == ""
+    ReadEnvStr $R1 "PROCESSOR_ARCHITECTURE"
+  ${EndIf}
   ${If} $R1 == "ARM64"
-    StrCpy $ChosenExe "$TEMP\BatteryLogSetup\batterylog-aarch64.exe"
+    StrCpy $ChosenArch "arm64"
   ${ElseIf} $R1 == "AMD64"
-    StrCpy $ChosenExe "$TEMP\BatteryLogSetup\batterylog-x86_64.exe"
+    StrCpy $ChosenArch "x86_64"
   ${Else}
-    ReadEnvStr $R1 "PROCESSOR_ARCHITEW6432"
-    ${If} $R1 == "ARM64"
-      StrCpy $ChosenExe "$TEMP\BatteryLogSetup\batterylog-aarch64.exe"
-    ${ElseIf} $R1 == "AMD64"
-      StrCpy $ChosenExe "$TEMP\BatteryLogSetup\batterylog-x86_64.exe"
+    ${If} ${Silent}
+      SetErrorLevel 1
+      Abort
     ${Else}
       MessageBox MB_ICONSTOP "BatteryLog requires 64-bit Windows (x86_64 or ARM64).$\r$\nThis machine appears to run 32-bit Windows x86."
       Abort
     ${EndIf}
   ${EndIf}
+
+  ; Upgrades reuse the previous InstallDir. Read both the current 64-bit
+  ; view and the legacy/default 32-bit view that older installers used.
+  ; An explicit /D= choice changes $INSTDIR before .onInit and is left
+  ; untouched unless it happens to equal the default path.
+  SetRegView 64
+  ReadRegStr $0 HKLM "Software\BatteryLog" "InstallDir"
+  SetRegView 32
+  ReadRegStr $1 HKLM "Software\BatteryLog" "InstallDir"
+  SetRegView 64
+  ${If} $0 == ""
+    StrCpy $0 $1
+  ${EndIf}
+  ${If} $0 != ""
+  ${AndIf} $INSTDIR == "$PROGRAMFILES64\BatteryLog"
+    StrCpy $INSTDIR $0
+  ${EndIf}
+FunctionEnd
+
+; Sets $R9 to "1" when an Evergreen WebView2 Runtime is registered, or
+; "0" when absent. Per Microsoft's detection docs, inspect pv under the
+; per-machine key (WOW6432Node on 64-bit Windows) and the per-user HKCU
+; key; missing, empty or 0.0.0.0 means the runtime is not installed.
+Function IsWebView2Installed
+  SetRegView 64
+  ReadRegStr $R9 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_GUID}" "pv"
+  ${If} $R9 == ""
+  ${OrIf} $R9 == "0.0.0.0"
+    ReadRegStr $R9 HKCU "Software\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_GUID}" "pv"
+  ${EndIf}
+  ${If} $R9 == ""
+  ${OrIf} $R9 == "0.0.0.0"
+    StrCpy $R9 "0"
+  ${Else}
+    StrCpy $R9 "1"
+  ${EndIf}
+FunctionEnd
+
+Section "Install" SecMain
+  SectionIn RO
+  SetRegView 64
+
+  ; NSIS owns and cleans this private temporary directory on exit.
+  InitPluginsDir
+  ${If} $ChosenArch == "arm64"
+    SetOutPath "$PLUGINSDIR\arm64"
+    File "/oname=batterylog.exe" "${SRCEXE_ARM64}"
+  ${Else}
+    SetOutPath "$PLUGINSDIR\x86_64"
+    File "/oname=batterylog.exe" "${SRCEXE_X64}"
+  ${EndIf}
+  StrCpy $ChosenExe "$PLUGINSDIR\$ChosenArch\batterylog.exe"
+  SetOutPath "$INSTDIR"
 
   ; Stop + unregister any previous install before replacing files.
   ; Done via the temp native copy: the registered service may point
@@ -112,27 +161,51 @@ Section "Install" SecMain
     IntOp $R0 $R0 + 1
   ${EndWhile}
 
-  ; Install the native binary as batterylog.exe.
-  SetOutPath "$INSTDIR"
-  CopyFiles "$ChosenExe" "$INSTDIR\batterylog.exe"
-
-  Delete "$TEMP\BatteryLogSetup\batterylog-x86_64.exe"
-  Delete "$TEMP\BatteryLogSetup\batterylog-aarch64.exe"
-  RMDir "$TEMP\BatteryLogSetup"
+  ; Install the native binary as batterylog.exe. CopyFiles's second
+  ; argument is a directory, and the source is already named
+  ; batterylog.exe, so the result is $INSTDIR\batterylog.exe.
+  CreateDirectory "$INSTDIR"
+  ClearErrors
+  CopyFiles /SILENT "$ChosenExe" "$INSTDIR"
+  ${If} ${Errors}
+    ${If} ${Silent}
+      DetailPrint "Copying batterylog.exe to $INSTDIR failed. Close any running BatteryLog window and rerun setup."
+      SetErrorLevel 1
+      Abort
+    ${Else}
+      MessageBox MB_ICONSTOP "Copying batterylog.exe to $INSTDIR failed.$\r$\n$\r$\nClose any running BatteryLog tray or dashboard window and rerun setup."
+      Abort
+    ${EndIf}
+  ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+
+  ; Drop stale registry data from the 32-bit view used by older
+  ; installers, then write the current entries in the 64-bit view.
+  SetRegView 32
+  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BatteryLog"
+  DeleteRegKey HKLM "Software\BatteryLog"
+  SetRegView 64
   WriteRegStr HKLM "Software\BatteryLog" "InstallDir" "$INSTDIR"
 
-  ; Start-menu shortcuts (all users).
+  ; Keep the same per-user shortcuts on upgrades, cleaning up older
+  ; shortcut layouts so no stale or duplicate links remain.
+  SetShellVarContext current
+  Delete "$SMPROGRAMS\BatteryLog.lnk"
+  Delete "$SMPROGRAMS\BatteryLog Tray.lnk"
+  Delete "$SMPROGRAMS\BatteryLog Dashboard.lnk"
+  Delete "$SMPROGRAMS\Uninstall BatteryLog.lnk"
+  Delete "$SMPROGRAMS\BatteryLog\BatteryLog.lnk"
+  Delete "$SMSTARTUP\BatteryLog.lnk"
+
   CreateDirectory "$SMPROGRAMS\BatteryLog"
   CreateShortCut "$SMPROGRAMS\BatteryLog\BatteryLog Tray.lnk" \
     "$INSTDIR\batterylog.exe" "tray" "$INSTDIR\batterylog.exe" 0
   CreateShortCut "$SMPROGRAMS\BatteryLog\BatteryLog Dashboard.lnk" \
-    "$INSTDIR\batterylog.exe" "serve --open" "$INSTDIR\batterylog.exe" 0
+    "$INSTDIR\batterylog.exe" "panel" "$INSTDIR\batterylog.exe" 0
   CreateShortCut "$SMPROGRAMS\BatteryLog\Uninstall BatteryLog.lnk" \
     "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" 0
 
   ; Tray at every logon (per user).
-  SetShellVarContext current
   CreateDirectory "$SMSTARTUP"
   CreateShortCut "$SMSTARTUP\BatteryLog Tray.lnk" \
     "$INSTDIR\batterylog.exe" "tray" "$INSTDIR\batterylog.exe" 0
@@ -157,19 +230,47 @@ Section "Install" SecMain
     "NoRepair" 1
 
   ; Register + start the service. `install` also creates
-  ; %ProgramData%\BatteryLog with a sample batterylog.toml.
+  ; %ProgramData%\BatteryLog with a sample batterylog.toml only if no
+  ; config exists yet, so existing config and logs are preserved.
   ExecWait '"$INSTDIR\batterylog.exe" install' $0
   ${If} $0 != 0
-    MessageBox MB_ICONSTOP "Registering the BatteryLog service failed (exit code $0).$\r$\n$\r$\nFiles were installed to $INSTDIR, but the service was not registered. Run '$INSTDIR\batterylog.exe install' from an elevated prompt to retry."
-    Abort
+    ${If} ${Silent}
+      DetailPrint "Registering the BatteryLog service failed (exit code $0). Files were installed to $INSTDIR, but the service was not registered. Run '$INSTDIR\batterylog.exe install' from an elevated prompt to retry."
+      SetErrorLevel 1
+      Abort
+    ${Else}
+      MessageBox MB_ICONSTOP "Registering the BatteryLog service failed (exit code $0).$\r$\n$\r$\nFiles were installed to $INSTDIR, but the service was not registered. Run '$INSTDIR\batterylog.exe install' from an elevated prompt to retry."
+      Abort
+    ${EndIf}
   ${EndIf}
   ExecWait '"$INSTDIR\batterylog.exe" start' $0
   ${If} $0 != 0
-    MessageBox MB_ICONEXCLAMATION "The BatteryLog service was registered but could not be started (exit code $0).$\r$\nStart it later with '$INSTDIR\batterylog.exe start' from an elevated prompt."
+    ${If} ${Silent}
+      DetailPrint "The BatteryLog service was registered but could not be started (exit code $0). Start it later with '$INSTDIR\batterylog.exe start' from an elevated prompt."
+      SetErrorLevel 1
+    ${Else}
+      MessageBox MB_ICONEXCLAMATION "The BatteryLog service was registered but could not be started (exit code $0).$\r$\nStart it later with '$INSTDIR\batterylog.exe start' from an elevated prompt."
+    ${EndIf}
   ${EndIf}
 
-  ; Show the tray icon right away (it also autostarts at next logon).
-  Exec '"$INSTDIR\batterylog.exe" tray'
+  ; The desktop dashboard needs the Evergreen WebView2 Runtime; the
+  ; service and tray work without it. Offer only Microsoft's official
+  ; download page, and only after an explicit Yes click. Silent setup
+  ; never shows a blocking dialog.
+  Call IsWebView2Installed
+  ${If} $R9 != "1"
+    ${If} ${Silent}
+      DetailPrint "WebView2 Runtime was not found. The dashboard needs it (${WEBVIEW2_URL}); service and tray still work."
+    ${Else}
+      MessageBox MB_ICONINFORMATION|MB_YESNO "BatteryLog's desktop dashboard needs Microsoft Edge WebView2 Runtime, which is not installed.$\r$\n$\r$\nThe logging service and tray still work, and `batterylog.exe serve --open` opens the dashboard in your browser.$\r$\n$\r$\nOpen Microsoft's official WebView2 download page now?$\r$\n${WEBVIEW2_URL}" IDNO NoWebView2Prompt
+      ExecShell "open" "${WEBVIEW2_URL}"
+      NoWebView2Prompt:
+    ${EndIf}
+  ${EndIf}
+
+  ; Do not start the tray/WebView from this elevated installer: they
+  ; would inherit the admin token. The per-user Start menu shortcut
+  ; and logon autostart launch them as the normal user.
 SectionEnd
 
 Section "Uninstall"
@@ -178,22 +279,30 @@ Section "Uninstall"
     ExecWait '"$INSTDIR\batterylog.exe" uninstall' $0
   ${EndIf}
   ExecWait 'taskkill /F /IM batterylog.exe' $0
+  Sleep 500
 
   Delete "$INSTDIR\batterylog.exe"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 
+  SetShellVarContext current
+  Delete "$SMPROGRAMS\BatteryLog.lnk"
+  Delete "$SMPROGRAMS\BatteryLog Tray.lnk"
+  Delete "$SMPROGRAMS\BatteryLog Dashboard.lnk"
+  Delete "$SMPROGRAMS\Uninstall BatteryLog.lnk"
+  Delete "$SMPROGRAMS\BatteryLog\BatteryLog.lnk"
   Delete "$SMPROGRAMS\BatteryLog\BatteryLog Tray.lnk"
   Delete "$SMPROGRAMS\BatteryLog\BatteryLog Dashboard.lnk"
   Delete "$SMPROGRAMS\BatteryLog\Uninstall BatteryLog.lnk"
   RMDir "$SMPROGRAMS\BatteryLog"
 
-  SetShellVarContext current
   Delete "$SMSTARTUP\BatteryLog Tray.lnk"
+  Delete "$SMSTARTUP\BatteryLog.lnk"
   SetShellVarContext all
 
   ; Remove uninstall entries from both registry views (older
   ; installers wrote via the WOW64 view, current ones via 64-bit).
+  SetRegView 32
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BatteryLog"
   DeleteRegKey HKLM "Software\BatteryLog"
   SetRegView 64

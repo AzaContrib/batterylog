@@ -1,0 +1,532 @@
+/* BatteryLog history chart. Tokens (--bg, --surface, --fg, --muted, --border,
+   --accent, --charge) are defined by the shell; fallbacks keep the chart legible
+   when previewed alone. */
+
+.bl-chart {
+  position: relative;
+  width: 100%;
+  min-height: 240px;
+  color: var(--fg, #1b2420);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.blc-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+/* ---------- Bar: status, legend, controls ---------- */
+
+.blc-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  flex: none;
+  padding: 0 2px 8px;
+  min-height: 32px;
+}
+
+.blc-status-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  letter-spacing: 0.015em;
+  color: var(--muted, #6b746e);
+}
+
+.blc-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+}
+
+.blc-icon-btn,
+.blc-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  border: 1px solid var(--border, #dcd8cc);
+  border-radius: 6px;
+  background: var(--surface, #fffdf8);
+  color: var(--fg, #1b2420);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.blc-icon-btn {
+  width: 24px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.blc-reset {
+  padding: 0 9px;
+  letter-spacing: 0.01em;
+  color: var(--accent, #12564a);
+  border-color: var(--border, #dcd8cc);
+}
+
+.blc-icon-btn:hover:not(:disabled),
+.blc-reset:hover {
+  border-color: var(--accent, #12564a);
+  background: var(--surface, #fffdf8);
+}
+
+.blc-reset:hover {
+  background: color-mix(in srgb, var(--accent, #12564a) 9%, var(--surface, #fffdf8));
+}
+
+.blc-icon-btn:active:not(:disabled),
+.blc-reset:active {
+  transform: translateY(0.5px);
+}
+
+.blc-icon-btn:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+
+.blc-icon-btn:focus-visible,
+.blc-reset:focus-visible {
+  outline: 2px solid var(--accent, #12564a);
+  outline-offset: 2px;
+}
+
+.blc-reset[hidden] {
+  display: none;
+}
+
+.blc-legend {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  flex: none;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--muted, #6b746e);
+}
+
+.blc-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.blc-swatch {
+  display: inline-block;
+  flex: none;
+}
+
+.blc-swatch-line {
+  width: 14px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent, #12564a);
+}
+
+.blc-swatch-ac {
+  width: 12px;
+  height: 9px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent, #12564a) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent, #12564a) 24%, transparent);
+}
+
+.blc-swatch-discharge {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent, #12564a) 22%, transparent);
+  box-shadow: inset 0 -2px 0 var(--accent, #12564a);
+}
+
+.blc-swatch-charge {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--charge, #b07a2a) 24%, transparent);
+  box-shadow: inset 0 2px 0 var(--charge, #b07a2a);
+}
+
+/* ---------- Plot area ---------- */
+
+.blc-plot {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+.blc-svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  cursor: crosshair;
+  touch-action: pan-y;
+  border-radius: 4px;
+}
+
+.blc-svg:focus {
+  outline: none;
+}
+
+.blc-svg:focus-visible {
+  outline: 2px solid var(--accent, #12564a);
+  outline-offset: 3px;
+}
+
+.blc-plot-bg {
+  fill: transparent;
+}
+
+.blc-band-ac {
+  fill: var(--accent, #12564a);
+  fill-opacity: 0.075;
+}
+
+.blc-band-discharge {
+  fill: var(--accent, #12564a);
+  fill-opacity: 0.04;
+}
+
+.blc-band-charge {
+  fill: var(--charge, #b07a2a);
+  fill-opacity: 0.055;
+}
+
+.blc-gridline {
+  stroke: var(--border, #dcd8cc);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+  opacity: 0.85;
+}
+
+.blc-vgrid {
+  stroke: var(--border, #dcd8cc);
+  stroke-width: 1;
+  stroke-dasharray: 1 4;
+  shape-rendering: crispEdges;
+  opacity: 0.6;
+}
+
+.blc-zero {
+  stroke: var(--muted, #6b746e);
+  stroke-width: 1;
+  opacity: 0.7;
+}
+
+.blc-tick {
+  stroke: var(--border, #dcd8cc);
+  stroke-width: 1;
+  opacity: 0.9;
+}
+
+.blc-ytick,
+.blc-xtick {
+  fill: var(--muted, #6b746e);
+  font-family: inherit;
+  font-size: 10.5px;
+  letter-spacing: 0.015em;
+  font-variant-numeric: tabular-nums;
+}
+
+.blc-ytick {
+  opacity: 0.92;
+}
+
+.blc-xtick {
+  opacity: 0.82;
+}
+
+/* ---------- Linework ---------- */
+
+.blc-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.9;
+  vector-effect: non-scaling-stroke;
+}
+
+.blc-line-level {
+  stroke: var(--accent, #12564a);
+}
+
+.blc-line-power {
+  stroke-width: 1.75;
+}
+
+.blc-line-power.is-discharge {
+  stroke: var(--accent, #12564a);
+}
+
+.blc-line-power.is-charge {
+  stroke: var(--charge, #b07a2a);
+}
+
+.blc-line-capacity {
+  stroke: var(--accent, #12564a);
+  stroke-width: 1.8;
+}
+
+.blc-area {
+  stroke: none;
+}
+
+.blc-area-level {
+  fill: var(--accent, #12564a);
+  fill-opacity: 0.05;
+}
+
+.blc-area-discharge {
+  fill: var(--accent, #12564a);
+  fill-opacity: 0.1;
+}
+
+.blc-area-charge {
+  fill: var(--charge, #b07a2a);
+  fill-opacity: 0.11;
+}
+
+.blc-dot {
+  fill: var(--accent, #12564a);
+  stroke: var(--surface, #fffdf8);
+  stroke-width: 1.2;
+}
+
+.blc-dot-full {
+  fill: var(--accent, #12564a);
+}
+
+/* ---------- Hover, selection, overlay ---------- */
+
+.blc-overlay {
+  pointer-events: none;
+}
+
+.blc-hover-line {
+  stroke: var(--muted, #6b746e);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  opacity: 0.65;
+}
+
+.blc-hover-halo {
+  fill: var(--accent, #12564a);
+  fill-opacity: 0.16;
+}
+
+.blc-hover-dot {
+  fill: var(--accent, #12564a);
+  stroke: var(--surface, #fffdf8);
+  stroke-width: 2;
+}
+
+.blc-select {
+  fill: var(--accent, #12564a);
+  fill-opacity: 0.1;
+}
+
+.blc-select-edge {
+  stroke: var(--accent, #12564a);
+  stroke-width: 1;
+  opacity: 0.75;
+}
+
+.blc-select-tag-bg {
+  fill: var(--fg, #1b2420);
+  fill-opacity: 0.88;
+}
+
+.blc-select-label {
+  fill: var(--surface, #fffdf8);
+  font-family: inherit;
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Empty state ---------- */
+
+.blc-empty-line {
+  stroke: var(--border, #dcd8cc);
+  stroke-width: 1;
+  stroke-dasharray: 2 5;
+}
+
+.blc-empty-title {
+  fill: var(--fg, #1b2420);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.blc-empty-note {
+  fill: var(--muted, #6b746e);
+  font-family: inherit;
+  font-size: 11.5px;
+  letter-spacing: 0.015em;
+}
+
+/* ---------- Tooltip ---------- */
+
+.blc-tip {
+  position: absolute;
+  z-index: 3;
+  min-width: 168px;
+  max-width: 248px;
+  padding: 9px 11px 10px;
+  border: 1px solid var(--border, #dcd8cc);
+  border-radius: 8px;
+  background: var(--surface, #fffdf8);
+  color: var(--fg, #1b2420);
+  box-shadow: 0 8px 24px -12px rgba(20, 28, 24, 0.35), 0 1px 2px rgba(20, 28, 24, 0.08);
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.blc-tip[hidden] {
+  display: none;
+}
+
+.blc-tip-time {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border, #dcd8cc);
+  color: var(--muted, #6b746e);
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.blc-tip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.blc-tip-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 7px;
+}
+
+.blc-tip-swatch {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted, #6b746e);
+}
+
+.blc-tip-swatch:empty {
+  background: transparent;
+}
+
+.blc-tip-swatch-line { background: var(--accent, #12564a); }
+.blc-tip-swatch-ac { background: var(--accent, #12564a); opacity: 0.55; }
+.blc-tip-swatch-battery { background: var(--muted, #6b746e); }
+.blc-tip-swatch-discharge { background: var(--accent, #12564a); }
+.blc-tip-swatch-charge { background: var(--charge, #b07a2a); }
+.blc-tip-swatch-full { background: var(--accent, #12564a); border-radius: 1px; }
+.blc-tip-swatch-muted { background: var(--muted, #6b746e); opacity: 0.5; }
+
+.blc-tip-key {
+  color: var(--muted, #6b746e);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.blc-tip-val {
+  color: var(--fg, #1b2420);
+  font-weight: 500;
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+/* ---------- Screen-reader only ---------- */
+
+.blc-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- Narrow / touch layouts ---------- */
+
+@media (max-width: 620px) {
+  .blc-bar {
+    gap: 6px 10px;
+    padding-bottom: 6px;
+  }
+  .blc-status-text {
+    flex-basis: 100%;
+    white-space: normal;
+    overflow: visible;
+    line-height: 1.4;
+    font-size: 11px;
+  }
+  .blc-legend {
+    order: 2;
+  }
+  .blc-icon-btn,
+  .blc-reset {
+    height: 28px;
+  }
+  .blc-icon-btn {
+    width: 28px;
+  }
+  .blc-reset {
+    padding: 0 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blc-icon-btn,
+  .blc-reset {
+    transition: none;
+  }
+}
+
+/* Dark scheme support when the shell tokens are not applied (e.g. preview). */
+@media (prefers-color-scheme: dark) {
+  .bl-chart {
+    color: var(--fg, #e7ebe4);
+  }
+  .blc-tip {
+    box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.7), 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+}
