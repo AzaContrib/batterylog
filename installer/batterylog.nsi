@@ -44,6 +44,11 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "MIT"
 
+!ifndef PLUGINDIR
+  !define PLUGINDIR "installer/plugins/x86-unicode"
+!endif
+!addplugindir /x86-unicode "${PLUGINDIR}"
+
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 
@@ -268,9 +273,12 @@ Section "Install" SecMain
     ${EndIf}
   ${EndIf}
 
-  ; Do not start the tray/WebView from this elevated installer: they
-  ; would inherit the admin token. The per-user Start menu shortcut
-  ; and logon autostart launch them as the normal user.
+  ; Relaunch the tray for the logged-in user after install/upgrade.
+  ; This installer is elevated, so ask Explorer's shell to start the
+  ; tray at normal privilege. This fixes the tray disappearing after
+  ; an in-place update (and also restores it after a manual setup run).
+  SetOutPath "$INSTDIR"
+  ShellExecAsUser::ShellExecAsUser "open" "$INSTDIR\batterylog.exe" "tray" ""
 SectionEnd
 
 Section "Uninstall"

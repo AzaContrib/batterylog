@@ -70,9 +70,13 @@ and on power changes without writing additional samples to the log.
 
 Click once for charge, status, precise wattage and, while discharging,
 time to 8% at the current rate. Right-click for service controls, the
-logs folder, **Check for updates**, or **Exit tray**. The update check
-contacts GitHub only when selected and offers to open the official
-release page; it does not download or install anything automatically.
+logs folder, **Update BatteryLog**, or **Exit tray**. **Update
+BatteryLog** checks the official GitHub release; if a newer build is
+available it asks for confirmation, downloads the official installer
+directly, and starts it with administrator approval (UAC) in silent
+mode. The installer upgrades in place, preserves config/history, and
+relaunches the tray for the signed-in user so the icon returns without
+a logout. Nothing contacts GitHub unless you select the update item.
 Closing the panel or tray leaves logging running.
 
 Choose **View panel** or use the Start menu dashboard shortcut. From a

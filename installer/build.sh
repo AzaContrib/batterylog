@@ -28,6 +28,7 @@ done
   -DVERSION4="${VERSION%%-*}.0" \
   -DSRCEXE_X64="$ROOT/dist/batterylog-x86_64.exe" \
   -DSRCEXE_ARM64="$ROOT/dist/batterylog-arm64.exe" \
+  -DPLUGINDIR="$ROOT/installer/plugins/x86-unicode" \
   -DICONFILE="$ROOT/assets/battery.ico" \
   -DOUTFILE="$ROOT/dist/batterylog-setup.exe" \
   installer/batterylog.nsi

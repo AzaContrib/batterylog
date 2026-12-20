@@ -344,19 +344,20 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         w!("Stop service (admin)"),
     );
     let _ = AppendMenuW(menu, MENU_ITEM_FLAGS(0), CMD_LOGS, w!("Open logs folder"));
-    if crate::update::is_checking() {
+    if let Some(label) = crate::update::busy_label() {
+        let label_w = wide_str(label);
         let _ = AppendMenuW(
             menu,
             MF_GRAYED | MF_DISABLED,
             CMD_CHECK_UPDATES,
-            w!("Checking for updates…"),
+            PCWSTR(label_w.as_ptr()),
         );
     } else {
         let _ = AppendMenuW(
             menu,
             MENU_ITEM_FLAGS(0),
             CMD_CHECK_UPDATES,
-            w!("Check for updates"),
+            w!("Update BatteryLog"),
         );
     }
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
