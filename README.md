@@ -85,8 +85,10 @@ Startup diagnostics are written to `%LOCALAPPDATA%\BatteryLog\panel.log`.
 - Select battery level, power or full-charge capacity to examine one trend
   at a time. The design adapts the [Open Design Modern guide](https://open-design.ai/plugins/design-system-modern/).
 - Choose a time range, then drag across the chart to zoom into a shorter
-  period. Reset the zoom to restore the whole range. Times are UTC;
-  ranges end at the latest sample, with unrecorded time left blank.
+  period. Reset the zoom to restore the whole range. Stored samples are
+  UTC, but the dashboard displays charts, tooltips and range labels in
+  your computer's local timezone (with its zone abbreviation). Ranges
+  end at the latest sample, with unrecorded time left blank.
 - The discharge estimates use the trailing 1, 5 and 15 minutes of samples
   and show time to 8% at each average rate. Daily summaries are also available.
 
@@ -121,8 +123,10 @@ One CSV row per sample, header `timestamp_utc,percent_x10,ac_online,charging,dis
 - **Timestamps are always UTC** (`2026-12-14T20:44:03Z`), derived
   from Unix time only. The OS timezone is never consulted, so
   travelling, DST changes, or timezone settings cannot shift,
-  duplicate, or re-bucket records. Days roll over at 00:00 UTC.
-  Convert to local time in your analysis tool if you want local days.
+  duplicate, or re-bucket records at the source. Days roll over at
+  00:00 UTC. The desktop/browser dashboard converts timestamps to your
+  local timezone for display; convert in your analysis tool if you want
+  local days in exports.
 - Empty field = the firmware/API didn't report that value (e.g. no
   battery, or `seconds_remaining` while on AC). Never a sentinel.
 - `percent_x10` is percent ×10 (870 = 87.0%). `rate_mw` is the raw

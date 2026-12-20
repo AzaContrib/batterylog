@@ -63,8 +63,8 @@ const rangeButtons = [...dom.rangeControl.querySelectorAll('button[data-days]')]
 const metricButtons = dom.metricControl.querySelectorAll('button[data-metric]');
 const countFormat = new Intl.NumberFormat();
 const sampleFormat = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric',
-  hour: '2-digit', minute: '2-digit',
+  day: 'numeric', month: 'short', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
 });
 
 const requestedDays = Number(new URLSearchParams(location.search).get('days') ?? 7);
@@ -169,10 +169,10 @@ function fmtWindow(startSec, endSec) {
   const s = new Date(startSec * 1000);
   const e = new Date(endSec * 1000);
   if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return '';
-  const sd = `${s.getUTCDate()} ${MONTHS[s.getUTCMonth()]}`;
-  const ed = `${e.getUTCDate()} ${MONTHS[e.getUTCMonth()]}`;
-  const sy = s.getUTCFullYear();
-  const ey = e.getUTCFullYear();
+  const sd = `${s.getDate()} ${MONTHS[s.getMonth()]}`;
+  const ed = `${e.getDate()} ${MONTHS[e.getMonth()]}`;
+  const sy = s.getFullYear();
+  const ey = e.getFullYear();
   if (sy === ey && sd === ed) return `${sd} ${ey}`;
   if (sy === ey) return `${sd} – ${ed} ${ey}`;
   return `${sd} ${sy} – ${ed} ${ey}`;
@@ -295,7 +295,7 @@ function renderHero(data) {
 
   const timestamp = latest?.timestamp_utc;
   setText(dom.lastSample, timestamp
-    ? `Last sample ${sampleFormat.format(new Date(timestamp))} UTC`
+    ? `Last sample ${sampleFormat.format(new Date(timestamp))}`
     : 'No samples recorded');
   dom.lastSample.title = timestamp ?? '';
 }
@@ -513,7 +513,7 @@ function renderSummary(data) {
 
   const windowStr = fmtWindow(data.start, data.end);
   const count = `${fmtCount(data.samples)} ${data.samples === 1 ? 'sample' : 'samples'}`;
-  const hint = windowStr ? `${count} · ${windowStr} UTC` : count;
+  const hint = windowStr ? `${count} · ${windowStr}` : count;
   setText(dom.summaryHint, hint);
   dom.summaryHint.title = hint;
 }

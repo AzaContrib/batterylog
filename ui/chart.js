@@ -1,5 +1,5 @@
 // BatteryLog interactive history chart. Vanilla ES module, no dependencies.
-// Owns zoom controls, tooltips, pixel-width downsampling and UTC axis ticks.
+// Owns zoom controls, tooltips, pixel-width downsampling and local-time axis ticks.
 
 const NS = 'http://www.w3.org/2000/svg';
 const DESKTOP_HEIGHT = 334;
@@ -34,17 +34,33 @@ function parseDateUTC(date) {
   if (!m) return null;
   return Date.UTC(+m[1], +m[2] - 1, +m[3]) / 1000;
 }
+// Visible timestamps use the browser's local timezone; stored samples stay UTC.
+const tzNameFormat = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' });
+
+function tzAbbr(ts) {
+  try {
+    const part = tzNameFormat.formatToParts(new Date(ts * 1000))
+      .find((p) => p.type === 'timeZoneName');
+    return part ? part.value : '';
+  } catch {
+    return '';
+  }
+}
 function fmtHour(ts) {
   const d = new Date(ts * 1000);
-  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 function fmtDay(ts) {
+  const d = new Date(ts * 1000);
+  return `${pad2(d.getDate())} ${MONTHS[d.getMonth()]}`;
+}
+function fmtDayUTC(ts) {
   const d = new Date(ts * 1000);
   return `${pad2(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]}`;
 }
 function fmtDateTime(ts) {
   const d = new Date(ts * 1000);
-  return `${pad2(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+  return `${pad2(d.getDate())} ${MONTHS[d.getMonth()]} ${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 function fmtSpan(sec) {
   if (sec < 3600) return `${Math.max(1, Math.round(sec / 60))} min`;
@@ -323,32 +339,66 @@ export function mountChart(host) {
 
   // ---------- ticks ----------
 
-  const UTC_STEPS = [
+  const TICK_STEPS = [
     60, 120, 300, 600, 900, 1800, 3600, 2 * 3600, 3 * 3600, 6 * 3600, 12 * 3600,
     86400, 2 * 86400, 7 * 86400, 14 * 86400, 30 * 86400, 62 * 86400, 90 * 86400,
     180 * 86400, 365 * 86400, 730 * 86400, 1460 * 86400, 3652 * 86400,
   ];
 
-  function utcTicks(t0, t1, target) {
+  function localDayIndex(d) {
+    return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+  }
+  function localMidnightFromDayIndex(index) {
+    const utc = new Date(index * 86400000);
+    return new Date(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate()).getTime() / 1000;
+  }
+  function localTicks(t0, t1, target) {
     const span = t1 - t0;
-    let step = UTC_STEPS[UTC_STEPS.length - 1];
-    for (const st of UTC_STEPS) {
+    let step = TICK_STEPS[TICK_STEPS.length - 1];
+    for (const st of TICK_STEPS) {
       if (span / st <= target * 1.5) { step = st; break; }
     }
     const out = [];
-    const first = Math.ceil(t0 / step) * step;
     const minPx = step < 86400 ? 58 : 70;
     let lastX = -Infinity;
-    for (let t = first; t <= t1 + 1e-6; t += step) {
+    const push = (t) => {
+      if (t < t0 - 1e-6 || t > t1 + 1e-6) return;
       const frac = (t - t0) / (t1 - t0 || 1);
       const x = geo.left + frac * geo.pw;
-      if (x - lastX < minPx) continue;
+      if (x - lastX < minPx) return;
       lastX = x;
       let label;
       if (step < 86400) label = fmtHour(t);
       else if (step < 300 * 86400) label = fmtDay(t);
-      else label = String(new Date(t * 1000).getUTCFullYear());
+      else label = String(new Date(t * 1000).getFullYear());
       out.push({ x, t, label });
+    };
+
+    if (step < 86400) {
+      // Align intra-day ticks to local midnight (handles partial-hour offsets).
+      const d0 = new Date(t0 * 1000);
+      const midnight = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()).getTime() / 1000;
+      let t = midnight + Math.ceil((t0 - midnight) / step - 1e-9) * step;
+      for (; t <= t1 + 1e-6; t += step) push(t);
+    } else if (step < 300 * 86400) {
+      // Multi-day ticks fall on local midnights of evenly spaced local dates.
+      const stepDays = Math.max(1, Math.round(step / 86400));
+      let dayIndex = Math.ceil(localDayIndex(new Date(t0 * 1000)) / stepDays) * stepDays;
+      let t = localMidnightFromDayIndex(dayIndex);
+      while (t < t0 - 1e-6) {
+        dayIndex += stepDays;
+        t = localMidnightFromDayIndex(dayIndex);
+      }
+      for (; t <= t1 + 1e-6; dayIndex += stepDays, t = localMidnightFromDayIndex(dayIndex)) push(t);
+    } else {
+      // Long spans tick on local New Year's Day, labelled with the year.
+      const yearStep = Math.max(1, Math.round(step / (365 * 86400)));
+      const firstYear = Math.ceil(new Date(t0 * 1000).getFullYear() / yearStep) * yearStep;
+      for (let year = firstYear; ; year += yearStep) {
+        const t = new Date(year, 0, 1).getTime() / 1000;
+        if (t > t1 + 1e-6) break;
+        if (t >= t0 - 1e-6) push(t);
+      }
     }
     return out;
   }
@@ -477,7 +527,7 @@ export function mountChart(host) {
       gridG.append(svg('line', { x1: geo.left, x2: geo.left + geo.pw, y1: y, y2: y, class: yv === 0 && metric === 'power' ? 'blc-gridline blc-zero' : 'blc-gridline' }));
       gridG.append(svg('text', { x: geo.left - 9, y: y + 3.5, 'text-anchor': 'end', class: 'blc-ytick' }, fmtY(yv, tickStep)));
     }
-    const xt = utcTicks(t0, t1, Math.max(2, Math.floor(geo.pw / (compact ? 82 : 98))));
+    const xt = localTicks(t0, t1, Math.max(2, Math.floor(geo.pw / (compact ? 82 : 98))));
     for (const tk of xt) {
       gridG.append(svg('line', { x1: tk.x, x2: tk.x, y1: geo.top, y2: geo.top + geo.ph, class: 'blc-vgrid' }));
       gridG.append(svg('line', { x1: tk.x, x2: tk.x, y1: geo.top + geo.ph, y2: geo.top + geo.ph + 4, class: 'blc-tick' }));
@@ -815,9 +865,9 @@ export function mountChart(host) {
 
   function fmtRange(t0, t1) {
     const a = new Date(t0 * 1000), b = new Date(t1 * 1000);
-    const sameYear = a.getUTCFullYear() === b.getUTCFullYear();
-    const edge = (d) => `${pad2(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]}${sameYear ? '' : ` ${d.getUTCFullYear()}`} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
-    return `${edge(a)} – ${edge(b)} UTC`;
+    const sameYear = a.getFullYear() === b.getFullYear();
+    const edge = (d) => `${pad2(d.getDate())} ${MONTHS[d.getMonth()]}${sameYear ? '' : ` ${d.getFullYear()}`} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    return `${edge(a)} – ${edge(b)} ${tzAbbr(t1)}`;
   }
 
   function updateStatus(t0, t1, zoomed, count) {
@@ -825,7 +875,7 @@ export function mountChart(host) {
     const unit = metric === 'capacity' ? (count === 1 ? 'day' : 'days') : (count === 1 ? 'reading' : 'readings');
     const text = `${fmtRange(t0, t1)} · ${span} · ${count.toLocaleString('en-US')} ${unit}`;
     statusText.textContent = text;
-    statusText.title = `${fmtDateTime(t0)} – ${fmtDateTime(t1)} UTC · ${span} · ${count.toLocaleString('en-US')} ${unit}${zoomed ? ' · zoomed' : ''}`;
+    statusText.title = `${fmtDateTime(t0)} ${tzAbbr(t0)} – ${fmtDateTime(t1)} ${tzAbbr(t1)} · ${span} · ${count.toLocaleString('en-US')} ${unit}${zoomed ? ' · zoomed' : ''}`;
   }
 
   // ---------- tooltip & hover ----------
@@ -905,7 +955,7 @@ export function mountChart(host) {
     const frac = clamp((x - geo.left) / geo.pw, 0, 1);
     const t = scale.t0 + frac * (scale.t1 - scale.t0);
     let marker = null;
-    let timeText = `${fmtDateTime(t)} UTC`;
+    let timeText = `${fmtDateTime(t)} ${tzAbbr(t)}`;
     let rows = [];
 
     if (metric === 'capacity') {
@@ -914,7 +964,7 @@ export function mountChart(host) {
       const d = nd.d;
       const y = geo.top + (1 - (yForDaily(d) - scale.yMin) / (scale.yMax - scale.yMin || 1)) * geo.ph;
       marker = { t: nd.center, y };
-      timeText = `Day of ${fmtDay(d.t0)} ${new Date(d.t0 * 1000).getUTCFullYear()} (UTC)`;
+      timeText = `Day of ${fmtDayUTC(d.t0)} ${new Date(d.t0 * 1000).getUTCFullYear()}`;
       rows.push({ key: 'Full charge', val: fmtWh(d.full), cls: 'blc-tip-swatch-full' });
       if (d.delta != null) rows.push({ key: 'Net capacity', val: `${d.delta > 0 ? '+' : d.delta < 0 ? '−' : ''}${fmtWh(Math.abs(d.delta))}`, cls: '' });
       showTip(timeText, rows, clientX, clientY, marker);
@@ -934,7 +984,7 @@ export function mountChart(host) {
     } else {
       marker = { t: p.t, y: geo.top + (1 - (yv - scale.yMin) / (scale.yMax - scale.yMin || 1)) * geo.ph };
     }
-    timeText = `${fmtDateTime(p.t)} UTC`;
+    timeText = `${fmtDateTime(p.t)} ${tzAbbr(p.t)}`;
     if (metric === 'level') {
       rows.push({ key: 'Charge level', val: p.pct == null ? 'Unknown' : fmtPct(p.pct), cls: 'blc-tip-swatch-line' });
       if (p.ac === true) rows.push({ key: 'Power source', val: 'On AC', cls: 'blc-tip-swatch-ac' });
