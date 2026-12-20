@@ -63,10 +63,15 @@ the foreground until Ctrl-C.
 
 ## Tray and desktop dashboard
 
-The tray displays the battery rate rounded to whole watts, not power
-at the wall. Green means discharging, amber means charging, and `--`
-means Windows did not report a rate. The tray checks every 15 seconds
-and on power changes without writing additional samples to the log.
+The tray icon shows only the rounded battery rate and `W` (no tile or
+border), colored on a green→amber→red scale: **green at the 25th
+percentile (q25), red at the 75th (q75)** of recorded power magnitudes
+over the past 30 days; `--` appears when Windows reports no rate. The
+quartiles are cached in the tray and refresh adaptively — every 15 s
+while history is nearly empty, then 1 min / 5 min / 30 min as coverage
+grows, and every 6 hours once a full 30-day window exists. The tray
+samples the battery every 15 s and on power changes without writing
+additional log rows.
 
 Click once for charge, status, precise wattage and, while discharging,
 time to 8% at the current rate. Right-click for service controls, the

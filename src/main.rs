@@ -6,11 +6,15 @@
 //! live file handle. See `logfile.rs` and the README for details.
 
 mod analysis;
+#[cfg(any(all(windows, feature = "desktop"), test))]
+mod badge;
 mod battery;
 mod config;
 mod logfile;
 #[cfg(feature = "desktop")]
 mod panel;
+#[cfg(any(all(windows, feature = "desktop"), test))]
+mod powerscale;
 mod record;
 mod timeutil;
 #[cfg(any(all(windows, feature = "desktop"), test))]
@@ -365,14 +369,16 @@ fn cmd_desktop(cmd: &str, args: &[String]) -> i32 {
         Err(error) => {
             #[cfg(windows)]
             {
-                use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    MessageBoxW, MB_ICONERROR, MB_SETFOREGROUND, MB_TOPMOST,
+                };
                 let message = windows::core::HSTRING::from(&error);
                 unsafe {
                     let _ = MessageBoxW(
                         None,
                         &message,
                         windows::core::w!("BatteryLog"),
-                        MB_ICONERROR,
+                        MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST,
                     );
                 }
             }
@@ -384,16 +390,18 @@ fn cmd_desktop(cmd: &str, args: &[String]) -> i32 {
 // A separate process keeps the WebView and its event loop out of the
 // tray and service. Closing the window releases its resources completely.
 #[cfg(all(windows, feature = "desktop"))]
-fn open_panel(cfg: &Config) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-    std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-        .arg("panel")
-        .arg("--data-dir")
-        .arg(&cfg.data_dir)
-        .arg("--interval-secs")
-        .arg(cfg.interval_secs.to_string())
-        .creation_flags(CREATE_NO_WINDOW.0)
+fn open_panel() -> Result<(), String> {
+    // Launch exactly like the working Start-menu "BatteryLog Dashboard"
+    // shortcut: only the `panel` argument, working directory beside the
+    // exe, and no CREATE_NO_WINDOW. Tauri/WebView2 initialization was
+    // failing silently when spawned hidden with extra CLI flags.
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut command = std::process::Command::new(&exe);
+    command.arg("panel");
+    if let Some(dir) = exe.parent() {
+        command.current_dir(dir);
+    }
+    command
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Opening panel: {e}"))

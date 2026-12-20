@@ -1,27 +1,28 @@
 //! Tray companion app (`batterylog tray`, Windows only).
 //!
 //! A hidden window receives shell callbacks and owns both popup menus.
-//! The icon is drawn directly as a high-contrast pixel badge with the
-//! current wattage (and a small "W"), so it stays legible at 16 px on
-//! light or dark taskbars. A small palette distinguishes charging
-//! (warm ochre), discharging (deep pine), idle (slate teal) and an
-//! unavailable rate (neutral grey, `--`).
+//! The icon is just the rounded wattage digits and a small "W" in a
+//! color computed from the cached 30-day power-scale quartiles
+//! (green at q25 -> amber -> red at q75), with no border or background.
 //!
 //! Left-click opens a native quick summary (percentage/status, precise
 //! watts, time to 8% when available, View panel). Right-click keeps the
 //! service controls (View panel, version, Start/Stop service, logs,
-//! service state, Exit tray). Battery data is sampled directly with
-//! `battery::sample_now()`; the tray never scans history logs. Refresh
-//! is event-driven via power-setting notifications plus a 15 s timer,
-//! and "View panel" calls `crate::open_panel(cfg)`; the tray owns no
-//! HTTP listener. Exiting the tray never stops the service.
+//! Update, service state, Exit tray). Battery data is sampled directly
+//! with `battery::sample_now()`. History is read only to refresh the
+//! cached power quantiles adaptively (more often while little data
+//! exists, rarely once 30 days are available). Refresh is event-driven
+//! via power-setting notifications plus a 15 s timer. Exiting the tray
+//! never stops the service.
 
 use crate::battery::sample_now;
 use crate::config::Config;
+use crate::powerscale::{PowerScale, UNKNOWN_RGB};
 use crate::record::BatteryRecord;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
+use std::time::Instant;
 use windows::core::{w, BOOL, GUID, PCWSTR};
 use windows::Win32::Foundation::{
     GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
@@ -81,6 +82,8 @@ struct TrayState {
     icon_key: IconKey,
     last_tooltip: String,
     power_notify: Vec<HPOWERNOTIFY>,
+    power_scale: PowerScale,
+    scale_checked: Instant,
 }
 
 impl Drop for TrayState {
@@ -128,8 +131,9 @@ fn run(cfg: &Config) -> Result<i32, String> {
     }
 
     let latest = sample_now();
+    let power_scale = initial_power_scale(cfg);
     let tip = tooltip_text(&latest, &service_line());
-    let key = key_for(&latest);
+    let key = key_for(&latest, &power_scale);
     let icon = make_icon(&key).ok_or_else(|| "creating the tray icon failed".to_string())?;
     let hwnd = match create_tray_window() {
         Ok(hwnd) => hwnd,
@@ -146,6 +150,8 @@ fn run(cfg: &Config) -> Result<i32, String> {
         icon_key: key,
         last_tooltip: tip,
         power_notify: Vec::new(),
+        power_scale,
+        scale_checked: Instant::now(),
     };
     if !unsafe { Shell_NotifyIconW(NIM_ADD, &add) }.as_bool() {
         return Err("Shell_NotifyIconW(NIM_ADD) failed".to_string());
@@ -177,7 +183,7 @@ fn run(cfg: &Config) -> Result<i32, String> {
         if msg.message == TRAY_COMMAND && msg.hwnd == hwnd {
             match msg.wParam.0 {
                 CMD_VIEW_PANEL => {
-                    if let Err(e) = crate::open_panel(cfg) {
+                    if let Err(e) = crate::open_panel() {
                         crate::log_error(cfg, &e);
                     }
                 }
@@ -186,7 +192,7 @@ fn run(cfg: &Config) -> Result<i32, String> {
                 CMD_START => run_elevated("start"),
                 CMD_STOP => run_elevated("stop"),
                 CMD_EXIT => break,
-                _ => refresh(&mut state),
+                _ => refresh(&mut state, cfg),
             }
         } else {
             unsafe {
@@ -400,13 +406,16 @@ unsafe fn track_popup(hwnd: HWND, menu: HMENU) {
     }
 }
 
-/// Sample the battery, update the icon only when its label/mood/size
-/// changes, and update the tooltip only when its text changes. No
-/// history files are read and no GDI objects are created on a no-op.
-fn refresh(state: &mut TrayState) {
+/// Sample the battery, refresh the cached power scale only when its
+/// adaptive interval has elapsed, update the icon only when its
+/// label/color/size changes, and update the tooltip only when its text
+/// changes. No history files are read and no GDI objects are created on
+/// a no-op.
+fn refresh(state: &mut TrayState, cfg: &Config) {
+    maybe_update_power_scale(cfg, state);
     let latest = sample_now();
     let tip = tooltip_text(&latest, &service_line());
-    let key = key_for(&latest);
+    let key = key_for(&latest, &state.power_scale);
     let icon_changed = state.icon_key != key;
     let tip_changed = tip != state.last_tooltip;
     if !icon_changed && !tip_changed {
@@ -440,56 +449,14 @@ fn refresh(state: &mut TrayState) {
 }
 
 // ---------------------------------------------------------------------
-// Dynamic numeric icon (BGRA DIB -> HICON, no GDI text/font/DC)
+// Dynamic numeric glyph (transparent BGRA DIB -> HICON)
 // ---------------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mood {
-    Charging,
-    Discharging,
-    Idle,
-    Unknown,
-}
 
 #[derive(Clone, PartialEq, Eq)]
 struct IconKey {
     label: String,
-    mood: Mood,
+    color: [u8; 3],
     size: i32,
-}
-
-struct Palette {
-    bg: u32,
-    edge: u32,
-    fg: u32,
-}
-
-fn palette(mood: Mood) -> Palette {
-    // AARRGGBB. Opaque tiles keep strong contrast against light and
-    // dark taskbars; the 1 px edge keeps dark tiles distinct on dark
-    // taskbars.
-    match mood {
-        Mood::Charging => Palette {
-            bg: 0xFFC2_7A28, // muted warm ochre
-            edge: 0xFF5C_3810,
-            fg: 0xFF1E_1408,
-        },
-        Mood::Discharging => Palette {
-            bg: 0xFF0F_3D38, // deep pine/teal
-            edge: 0xFFDC_E9E3,
-            fg: 0xFFFA_F6EA,
-        },
-        Mood::Idle => Palette {
-            bg: 0xFF2E_4947, // slate teal
-            edge: 0xFFD5_E2DE,
-            fg: 0xFFF6_F3E9,
-        },
-        Mood::Unknown => Palette {
-            bg: 0xFF4B_504D, // neutral grey
-            edge: 0xFFD8_DBD6,
-            fg: 0xFFF4_F1E8,
-        },
-    }
 }
 
 fn icon_size() -> i32 {
@@ -498,191 +465,54 @@ fn icon_size() -> i32 {
     cx.max(cy).clamp(16, 64)
 }
 
-fn key_for(latest: &BatteryRecord) -> IconKey {
+fn key_for(latest: &BatteryRecord, scale: &PowerScale) -> IconKey {
+    let (label, color) = match latest.rate_mw {
+        Some(mw) => (
+            icon_label(mw.unsigned_abs()),
+            scale.color_for_mw(mw.unsigned_abs()),
+        ),
+        None => ("--".to_string(), UNKNOWN_RGB),
+    };
     IconKey {
-        label: icon_label(latest),
-        mood: mood_of(latest),
+        label,
+        color,
         size: icon_size(),
     }
 }
 
-fn mood_of(latest: &BatteryRecord) -> Mood {
-    let rate_up = latest.rate_mw.is_some_and(|r| r > 0);
-    let rate_down = latest.rate_mw.is_some_and(|r| r < 0);
-    if latest.charging == Some(true) || rate_up {
-        Mood::Charging
-    } else if latest.discharging == Some(true) || rate_down {
-        Mood::Discharging
-    } else if latest.percent_x10.is_some() || latest.ac_online.is_some() || latest.rate_mw.is_some()
-    {
-        Mood::Idle
-    } else {
-        Mood::Unknown
-    }
+fn icon_label(power_mw: u32) -> String {
+    // Round to whole watts; keep at most 3 digits so it fits at 16 px.
+    ((power_mw + 500) / 1000).min(999).to_string()
 }
 
-fn icon_label(latest: &BatteryRecord) -> String {
-    match latest.rate_mw {
-        // Round to whole watts; keep at most 3 digits so it fits at 16 px.
-        Some(mw) => ((mw.unsigned_abs() + 500) / 1000).min(999).to_string(),
-        None => "--".to_string(),
-    }
+fn load_power_scale(cfg: &Config) -> Result<PowerScale, String> {
+    let loaded = crate::analysis::load_records(&cfg.data_dir, crate::powerscale::HISTORY_DAYS)
+        .map_err(|e| e.to_string())?;
+    let recent = crate::analysis::window(&loaded, crate::powerscale::HISTORY_DAYS);
+    Ok(PowerScale::from_records(recent))
 }
 
-fn digit_glyph(ch: u8) -> Option<[u8; 5]> {
-    // 3x5 pixel digits; bit 2 is the left column.
-    Some(match ch {
-        b'0' => [0b111, 0b101, 0b101, 0b101, 0b111],
-        b'1' => [0b010, 0b110, 0b010, 0b010, 0b111],
-        b'2' => [0b111, 0b001, 0b111, 0b100, 0b111],
-        b'3' => [0b111, 0b001, 0b111, 0b001, 0b111],
-        b'4' => [0b101, 0b101, 0b111, 0b001, 0b001],
-        b'5' => [0b111, 0b100, 0b111, 0b001, 0b111],
-        b'6' => [0b111, 0b100, 0b111, 0b101, 0b111],
-        b'7' => [0b111, 0b001, 0b001, 0b010, 0b010],
-        b'8' => [0b111, 0b101, 0b111, 0b101, 0b111],
-        b'9' => [0b111, 0b101, 0b111, 0b001, 0b111],
-        b'-' => [0b000, 0b000, 0b111, 0b000, 0b000],
-        _ => return None,
+fn initial_power_scale(cfg: &Config) -> PowerScale {
+    load_power_scale(cfg).unwrap_or_else(|e| {
+        crate::log_error(cfg, &format!("tray: reading power history failed: {e}"));
+        PowerScale::default()
     })
 }
 
-fn in_round_rect(x: i32, y: i32, w: i32, h: i32, r: i32) -> bool {
-    if x < 0 || y < 0 || x >= w || y >= h {
-        return false;
-    }
-    if r <= 0 {
-        return true;
-    }
-    let fx = x as f64 + 0.5;
-    let fy = y as f64 + 0.5;
-    let wf = w as f64;
-    let hf = h as f64;
-    let rf = r as f64;
-    let (cx, cy) = if fx < rf && fy < rf {
-        (rf, rf)
-    } else if fx > wf - rf && fy < rf {
-        (wf - rf, rf)
-    } else if fx < rf && fy > hf - rf {
-        (rf, hf - rf)
-    } else if fx > wf - rf && fy > hf - rf {
-        (wf - rf, hf - rf)
-    } else {
-        return true;
-    };
-    let dx = fx - cx;
-    let dy = fy - cy;
-    dx * dx + dy * dy <= rf * rf + 1e-9
-}
-
-fn fill_rect(px: &mut [u32], size: i32, x: i32, y: i32, w: i32, h: i32, color: u32) {
-    let x0 = x.max(0);
-    let y0 = y.max(0);
-    let x1 = (x + w).min(size);
-    let y1 = (y + h).min(size);
-    if x0 >= x1 || y0 >= y1 {
+fn maybe_update_power_scale(cfg: &Config, state: &mut TrayState) {
+    if state.scale_checked.elapsed() < state.power_scale.refresh_delay() {
         return;
     }
-    for yy in y0..y1 {
-        let row = (yy * size) as usize;
-        for xx in x0..x1 {
-            px[row + xx as usize] = color;
-        }
+    state.scale_checked = Instant::now();
+    match load_power_scale(cfg) {
+        Ok(scale) => state.power_scale = scale,
+        Err(e) => crate::log_error(cfg, &format!("tray: refreshing power scale failed: {e}")),
     }
-}
-
-fn render_icon(key: &IconKey) -> Vec<u32> {
-    let size = key.size.max(16);
-    let w = size as usize;
-    let mut px = vec![0u32; w * w];
-    let pal = palette(key.mood);
-
-    // Rounded tile with a 1 px edge ring. Radius 2 at 16 px leaves the
-    // full inner 14x14 area for the digit block.
-    let radius = ((size * 2 + 8) / 16).max(2);
-    let inner_r = (radius - 1).max(0);
-    for y in 0..size {
-        for x in 0..size {
-            if !in_round_rect(x, y, size, size, radius) {
-                continue;
-            }
-            let inner = x >= 1
-                && y >= 1
-                && x < size - 1
-                && y < size - 1
-                && in_round_rect(x - 1, y - 1, size - 2, size - 2, inner_r);
-            px[(y * size + x) as usize] = if inner { pal.bg } else { pal.edge };
-        }
-    }
-
-    let label = key.label.as_bytes();
-    let n = label.len() as i32;
-    if n == 0 || n > 3 {
-        return px;
-    }
-    let k = (size / 16).max(1);
-    // Up to 2 characters use a 2x-scaled 3x5 font; 3 digits condense
-    // horizontally so 3-digit wattages still fit at 16 px.
-    let digit_sx = if n >= 3 { k } else { 2 * k };
-    let digit_sy = 2 * k;
-    let gap = digit_sx;
-    let char_w = 3 * digit_sx;
-    let digits_w = n * char_w + (n - 1) * gap;
-    let digits_h = 5 * digit_sy;
-    let w_sx = k;
-    let w_sy = k;
-    let w_w = 5 * w_sx;
-    let w_h = 3 * w_sy;
-    let block_h = digits_h + k + w_h;
-    let top = (size - block_h) / 2;
-    let left = (size - digits_w) / 2;
-
-    for (i, &ch) in label.iter().enumerate() {
-        if let Some(rows) = digit_glyph(ch) {
-            let x0 = left + i as i32 * (char_w + gap);
-            for (gy, &row) in rows.iter().enumerate() {
-                for gx in 0..3 {
-                    if row & (1 << (2 - gx)) != 0 {
-                        fill_rect(
-                            &mut px,
-                            size,
-                            x0 + gx * digit_sx,
-                            top + gy as i32 * digit_sy,
-                            digit_sx,
-                            digit_sy,
-                            pal.fg,
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    // Small 5x3 "W" under the digits, so the number reads as watts.
-    const W_GLYPH: [u8; 3] = [0b10001, 0b10101, 0b01010];
-    let wx = (size - w_w) / 2;
-    let wy = top + digits_h + k;
-    for (gy, &row) in W_GLYPH.iter().enumerate() {
-        for gx in 0..5 {
-            if row & (1 << (4 - gx)) != 0 {
-                fill_rect(
-                    &mut px,
-                    size,
-                    wx + gx * w_sx,
-                    wy + gy as i32 * w_sy,
-                    w_sx,
-                    w_sy,
-                    pal.fg,
-                );
-            }
-        }
-    }
-    px
 }
 
 fn make_icon(key: &IconKey) -> Option<HICON> {
     let size = key.size.max(16);
-    let pixels = render_icon(key);
+    let pixels = crate::badge::render_badge(&key.label, key.color, key.size);
     let mut bmi = BITMAPINFO::default();
     bmi.bmiHeader = BITMAPINFOHEADER {
         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
