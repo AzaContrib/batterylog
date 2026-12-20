@@ -77,8 +77,10 @@ Closing the panel or tray leaves logging running.
 
 Choose **View panel** or use the Start menu dashboard shortcut. From a
 terminal, `batterylog.exe panel` opens the same Tauri window. No web
-server runs in desktop mode. If [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
-is missing, install the Evergreen runtime or use the browser option below.
+server runs in desktop mode. If the [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
+runtime is missing or cannot create the desktop window, BatteryLog
+automatically opens the same dashboard in your default browser instead.
+Startup diagnostics are written to `%LOCALAPPDATA%\BatteryLog\panel.log`.
 
 - Select battery level, power or full-charge capacity to examine one trend
   at a time. The design adapts the [Open Design Modern guide](https://open-design.ai/plugins/design-system-modern/).

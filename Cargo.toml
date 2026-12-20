@@ -1,6 +1,6 @@
 [package]
 name = "batterylog"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.92"
 description = "Low-power Windows service that logs battery history to append-only daily CSV, sealed nightly as .csv.zst"
@@ -27,6 +27,7 @@ windows = { version = "0.61", features = [
     "Win32_Graphics_Gdi",
     "Win32_Networking_WinHttp",
     "Win32_System_Console",
+    "Win32_System_Ole",
     "Win32_System_LibraryLoader",
     "Win32_System_Power",
     "Win32_Security",
