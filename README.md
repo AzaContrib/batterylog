@@ -84,6 +84,8 @@ Startup diagnostics are written to `%LOCALAPPDATA%\BatteryLog\panel.log`.
 
 - Select battery level, power or full-charge capacity to examine one trend
   at a time. The design adapts the [Open Design Modern guide](https://open-design.ai/plugins/design-system-modern/).
+- The dashboard refreshes automatically at the configured sampling interval
+  while visible, pauses when hidden/minimized, and catches up on focus/restore.
 - Choose a time range, then drag across the chart to zoom into a shorter
   period. Reset the zoom to restore the whole range. Stored samples are
   UTC, but the dashboard displays charts, tooltips and range labels in

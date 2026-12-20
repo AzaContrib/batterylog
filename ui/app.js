@@ -74,6 +74,7 @@ let currentData = null;
 let inFlight = false;
 let requestSeq = 0;
 let lastAttemptAt = 0;
+let refreshTimer = 0;
 const chart = mountChart(dom.chartHost);
 
 // ---------------------------------------------------------------------------
@@ -604,7 +605,7 @@ function renderDaily(data) {
 
 function renderFooter(data) {
   if (data && data.interval != null) {
-    setText(dom.intervalNote, `Readings are recorded every ${fmtInterval(data.interval)}.`);
+    setText(dom.intervalNote, `Readings are recorded every ${fmtInterval(data.interval)}. Refreshes automatically.`);
   } else if (data) {
     setText(dom.intervalNote, 'Readings are recorded locally.');
   }
@@ -743,16 +744,36 @@ async function load() {
       renderUnavailable();
       showChartError();
     }
+  } finally {
+    if (seq === requestSeq) scheduleAutoRefresh();
   }
 }
 
 // ---------------------------------------------------------------------------
-// Auto refresh (quiet, visible only, small ranges)
+// Auto refresh: follow the recording interval for every range, while visible
 // ---------------------------------------------------------------------------
 
-function refreshIfDue() {
-  if (inFlight || document.hidden || !currentData || !currentDays || currentDays > 30) return;
-  if (Date.now() - lastAttemptAt >= Math.max(60, currentData.interval) * 1000) load();
+function refreshDelayMs() {
+  const interval = currentData && isNum(currentData.interval) ? currentData.interval : 60;
+  return Math.max(10_000, Math.min(300_000, interval * 1000));
+}
+
+function scheduleAutoRefresh() {
+  window.clearTimeout(refreshTimer);
+  refreshTimer = 0;
+  if (document.hidden) return;
+  const dueIn = Math.max(0, lastAttemptAt + refreshDelayMs() - Date.now());
+  refreshTimer = window.setTimeout(refreshNowIfDue, dueIn + 250);
+}
+
+function refreshNowIfDue() {
+  refreshTimer = 0;
+  if (inFlight) return; // the in-flight load schedules the next refresh
+  if (Date.now() - lastAttemptAt >= refreshDelayMs()) {
+    load();
+  } else {
+    scheduleAutoRefresh();
+  }
 }
 
 function init() {
@@ -768,6 +789,7 @@ function init() {
   wireSegmented(dom.rangeControl);
   wireSegmented(dom.metricControl);
 
+  dom.refresh.title = 'Refresh now (auto-refreshes)';
   dom.refresh.addEventListener('click', () => {
     if (!inFlight) load();
   });
@@ -784,8 +806,17 @@ function init() {
     if (allBtn) allBtn.focus();
   });
 
-  document.addEventListener('visibilitychange', refreshIfDue);
-  window.setInterval(refreshIfDue, 60_000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = 0;
+    } else {
+      refreshNowIfDue();
+    }
+  });
+  window.addEventListener('focus', () => {
+    if (!document.hidden) refreshNowIfDue();
+  });
 
   syncPressed();
   renderHistoryMeta();
