@@ -391,20 +391,48 @@ fn cmd_desktop(cmd: &str, args: &[String]) -> i32 {
 // tray and service. Closing the window releases its resources completely.
 #[cfg(all(windows, feature = "desktop"))]
 fn open_panel() -> Result<(), String> {
-    // Launch exactly like the working Start-menu "BatteryLog Dashboard"
-    // shortcut: only the `panel` argument, working directory beside the
-    // exe, and no CREATE_NO_WINDOW. Tauri/WebView2 initialization was
-    // failing silently when spawned hidden with extra CLI flags.
+    // Launch through the Windows shell, just like Explorer opens the
+    // Start-menu "BatteryLog Dashboard" shortcut. A direct Command::spawn
+    // from the background tray process can inherit hidden/console startup
+    // state that leaves the Tauri window invisible.
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut command = std::process::Command::new(&exe);
-    command.arg("panel");
-    if let Some(dir) = exe.parent() {
-        command.current_dir(dir);
+    let dir = exe
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let exe_w: Vec<u16> = exe
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let dir_w: Vec<u16> = dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(exe_w.as_ptr()),
+            w!("panel"),
+            PCWSTR(dir_w.as_ptr()),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as usize > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Opening panel failed (ShellExecuteW code {})",
+            result.0 as isize
+        ))
     }
-    command
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Opening panel: {e}"))
 }
 
 fn cmd_cat(args: &[String]) -> i32 {

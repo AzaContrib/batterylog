@@ -137,6 +137,7 @@ pub fn run(config: Config) -> Result<(), String> {
         let _ = windows::Win32::System::Console::FreeConsole();
     }
 
+    log_panel(&config, "panel starting");
     #[cfg(windows)]
     if let Err(error) = webview2_available() {
         fallback_and_exit(&config, &format!("WebView2 runtime unavailable: {error}"));
@@ -160,7 +161,14 @@ pub fn run(config: Config) -> Result<(), String> {
                         .and_then(|builder| builder.build().map_err(|e| e.to_string()))
                 });
             match outcome {
-                Ok(_window) => Ok(()),
+                Ok(window) => {
+                    // Explicit show/focus guards against hidden startup state
+                    // inherited from a background launcher.
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    log_panel(&setup_cfg, "desktop window created");
+                    Ok(())
+                }
                 Err(error) => {
                     fallback_and_exit(&setup_cfg, &format!("desktop window failed: {error}"))
                 }
