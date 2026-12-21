@@ -1,5 +1,7 @@
 //! Tray wattage color scale: latest sample compared against the 25th and
-//! 75th percentiles of recorded power magnitudes in the last 30 UTC days.
+//! 75th percentiles of recorded *discharging* power in the last 30 UTC
+//! days. Sleep periods have no rows; AC-idle 0 W and charging samples are
+//! excluded so they cannot pull the low end towards zero.
 //!
 //! The tray caches this struct instead of rescanning history on each
 //! 15-second icon refresh. Refresh cadence is adaptive: while the dataset
@@ -44,8 +46,9 @@ impl Default for PowerScale {
 }
 
 impl PowerScale {
-    /// Quantiles over all recorded rate magnitudes (absolute mW); samples
-    /// without a reported rate are ignored.
+    /// Quantiles over recorded *discharging* power magnitudes (raw Windows
+    /// rate < 0, so nonzero). Idle/AC 0 W, charging (positive), unknown
+    /// rates and sleep gaps are excluded.
     pub fn from_records(records: &[BatteryRecord]) -> Self {
         let span_secs = match (records.first(), records.last()) {
             (Some(a), Some(b)) if b.ts_unix >= a.ts_unix => b.ts_unix - a.ts_unix,
@@ -53,7 +56,7 @@ impl PowerScale {
         };
         let mut rates: Vec<u32> = records
             .iter()
-            .filter_map(|r| r.rate_mw.map(i32::unsigned_abs))
+            .filter_map(|r| r.rate_mw.filter(|v| *v < 0).map(i32::unsigned_abs))
             .collect();
         if rates.is_empty() {
             return Self {
@@ -130,11 +133,15 @@ fn gradient(t: f64) -> [u8; 3] {
 /// Adaptive cache lifetime. The less history exists, the sooner a new
 /// sample can move the quartiles, so initial runs recompute quickly.
 pub fn refresh_delay_ms(samples: usize, span_secs: i64) -> u64 {
-    if samples < 20 && span_secs < 2 * 60 * 60 {
-        15_000 // just started: follow the 15 s tray refresh
-    } else if span_secs < 86_400 {
-        60_000 // first day
-    } else if span_secs < 7 * 86_400 {
+    if samples < 20 {
+        if span_secs < 2 * 60 * 60 {
+            15_000 // empty/fresh: follow the 15 s tray refresh
+        } else {
+            60_000 // still too few discharging readings even if days old
+        }
+    } else if samples < 200 || span_secs < 86_400 {
+        60_000 // first day / few samples
+    } else if samples < 2_000 || span_secs < 7 * 86_400 {
         5 * 60_000 // first week
     } else if span_secs < 30 * 86_400 {
         30 * 60_000 // partial month
@@ -156,21 +163,30 @@ mod tests {
     }
 
     #[test]
-    fn quantiles_over_rate_magnitudes() {
-        // Values 1..=9 kW magnitudes (sign ignored); q25 = 3 kW, q75 = 7 kW.
-        let mut rows: Vec<BatteryRecord> = (1..=9i32)
-            .map(|i| rec(i64::from(i) * 60, Some(if i % 2 == 0 { -(i * 1000) } else { i * 1000 })))
-            .collect();
-        rows.push(rec(600, Some(0)));
-        rows.push(rec(660, None));
+    fn quantiles_use_only_discharging_samples() {
+        // Discharging samples are negative in raw Windows sign: 5, 6, 7, 8 kW.
+        // Idle 0 W, charging (+40 kW), and unknown rows must not affect the scale.
+        let mut rows: Vec<BatteryRecord> = vec![
+            rec(0, Some(-5_000)),
+            rec(60, Some(-6_000)),
+            rec(120, Some(-7_000)),
+            rec(180, Some(-8_000)),
+            rec(240, Some(0)),
+            rec(300, Some(40_000)),
+            rec(360, None),
+        ];
+        rows.sort_by_key(|r| r.ts_unix);
         let scale = PowerScale::from_records(&rows);
-        // Sorted magnitudes: 0,1,2,...,9 (10 values).
-        // 25% pos=2.25 -> 2.25 kW; 75% pos=6.75 -> 6.75 kW.
         assert!(scale.measured);
-        assert_eq!(scale.samples, 10);
-        assert!((scale.q25_mw - 2_250.0).abs() < 1e-6);
-        assert!((scale.q75_mw - 6_750.0).abs() < 1e-6);
-        assert_eq!(scale.span_secs, 10 * 60);
+        assert_eq!(scale.samples, 4);
+        // Sorted [5,6,7,8] kW: q25 = 5 + 0.75 = 5.75 kW; q75 = 7 + 0.25 = 7.25 kW.
+        assert!((scale.q25_mw - 5_750.0).abs() < 1e-6, "{:?}", scale);
+        assert!((scale.q75_mw - 7_250.0).abs() < 1e-6, "{:?}", scale);
+        assert_eq!(scale.span_secs, 360);
+        // The laptop's realistic minimum discharge (~4.95 W) must be green.
+        let low = scale.color_for_mw(4_950);
+        assert!(low[1] > low[0] && low[1] > low[2], "4.95 W should be green: {low:?}");
+        assert_eq!(low, scale.color_for_mw(1_000));
     }
 
     #[test]
@@ -210,11 +226,13 @@ mod tests {
         }
         // 30 samples over ~29 minutes: still the first day cadence (1 min).
         assert_eq!(PowerScale::from_records(&rs).refresh_delay(), Duration::from_secs(60));
-        // A three-day span: 5-minute cadence.
-        let mut month = vec![rec(0, Some(-8_000)), rec(3 * 86_400, Some(-8_000))];
-        assert_eq!(PowerScale::from_records(&month).refresh_delay(), Duration::from_secs(300));
-        month.push(rec(30 * 86_400 + 60, Some(-8_000)));
-        assert_eq!(PowerScale::from_records(&month).refresh_delay(), Duration::from_secs(6 * 3600));
+        // Sparse discharging history keeps the short cadence until enough
+        // samples exist, regardless of the calendar span.
+        let month = vec![rec(0, Some(-8_000)), rec(30 * 86_400, Some(-8_000))];
+        assert_eq!(PowerScale::from_records(&month).refresh_delay(), Duration::from_secs(60));
+        assert_eq!(refresh_delay_ms(500, 3 * 86_400), 5 * 60_000);
+        assert_eq!(refresh_delay_ms(3_000, 20 * 86_400), 30 * 60_000);
+        assert_eq!(refresh_delay_ms(3_000, 30 * 86_400), 6 * 60 * 60_000);
     }
 
     #[test]

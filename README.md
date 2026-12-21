@@ -65,8 +65,10 @@ the foreground until Ctrl-C.
 
 The tray icon shows only the rounded battery rate and `W` (no tile or
 border), colored on a green→amber→red scale: **green at the 25th
-percentile (q25), red at the 75th (q75)** of recorded power magnitudes
-over the past 30 days; `--` appears when Windows reports no rate. The
+percentile (q25), red at the 75th (q75)** of recorded **discharging**
+power magnitudes over the past 30 days; sleep gaps have no samples,
+and AC-idle 0 W / charging readings are excluded so they cannot pull
+the low end towards zero. `--` appears when Windows reports no rate. The
 quartiles are cached in the tray and refresh adaptively — every 15 s
 while history is nearly empty, then 1 min / 5 min / 30 min as coverage
 grows, and every 6 hours once a full 30-day window exists. The tray
@@ -95,6 +97,9 @@ Startup diagnostics are written to `%LOCALAPPDATA%\BatteryLog\panel.log`.
   at a time. The design adapts the [Open Design Modern guide](https://open-design.ai/plugins/design-system-modern/).
 - The dashboard refreshes automatically at the configured sampling interval
   while visible, pauses when hidden/minimized, and catches up on focus/restore.
+- The chart's **Gaps** control switches between **Break** (leave
+  unrecorded periods blank, default) and **Connect** (bridge the line
+  across missing readings, including missing days in the capacity trend).
 - Choose a time range, then drag across the chart to zoom into a shorter
   period. Reset the zoom to restore the whole range. Stored samples are
   UTC, but the dashboard displays charts, tooltips and range labels in

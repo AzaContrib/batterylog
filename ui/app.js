@@ -36,6 +36,7 @@ const dom = {
   historySub: $('history-sub'),
   rangeControl: $('range-control'),
   metricControl: $('metric-control'),
+  gapsControl: $('gaps-control'),
   chartHost: $('chart-host'),
   chartEmpty: $('chart-empty'),
   chartEmptyTitle: $('chart-empty-title'),
@@ -61,6 +62,7 @@ const dom = {
 const estimateNodes = dom.estimates.querySelectorAll('.estimate');
 const rangeButtons = [...dom.rangeControl.querySelectorAll('button[data-days]')];
 const metricButtons = dom.metricControl.querySelectorAll('button[data-metric]');
+const gapButtons = dom.gapsControl.querySelectorAll('button[data-gaps]');
 const countFormat = new Intl.NumberFormat();
 const sampleFormat = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric', month: 'short', year: 'numeric',
@@ -70,6 +72,7 @@ const sampleFormat = new Intl.DateTimeFormat('en-GB', {
 const requestedDays = Number(new URLSearchParams(location.search).get('days') ?? 7);
 let currentDays = DAYS.includes(requestedDays) ? requestedDays : 7;
 let currentMetric = 'level';
+let connectGaps = false;
 let currentData = null;
 let inFlight = false;
 let requestSeq = 0;
@@ -397,7 +400,7 @@ function renderChart(data) {
     showRangeEmpty();
     return;
   }
-  chart.update(data, currentMetric);
+  chart.update(data, currentMetric, { connectGaps });
   dom.chartEmpty.hidden = true;
 }
 
@@ -643,6 +646,19 @@ function syncPressed() {
   for (const btn of metricButtons) {
     btn.setAttribute('aria-pressed', String(btn.dataset.metric === currentMetric));
   }
+  for (const btn of gapButtons) {
+    btn.setAttribute('aria-pressed', String((btn.dataset.gaps === 'connect') === connectGaps));
+  }
+}
+
+function setConnectGaps(value) {
+  if (connectGaps === value) {
+    syncPressed();
+    return;
+  }
+  connectGaps = value;
+  syncPressed();
+  if (currentData) renderChart(currentData);
 }
 
 function setRange(days) {
@@ -786,8 +802,12 @@ function init() {
   for (const btn of metricButtons) {
     btn.addEventListener('click', () => setMetric(btn.dataset.metric));
   }
+  for (const btn of gapButtons) {
+    btn.addEventListener('click', () => setConnectGaps(btn.dataset.gaps === 'connect'));
+  }
   wireSegmented(dom.rangeControl);
   wireSegmented(dom.metricControl);
+  wireSegmented(dom.gapsControl);
 
   dom.refresh.title = 'Refresh now (auto-refreshes)';
   dom.refresh.addEventListener('click', () => {

@@ -163,6 +163,7 @@ export function mountChart(host) {
   root.append(live);
 
   let metric = 'level';
+  let connectGaps = false;
   let view = null; // selected [t0, t1] in unix seconds, or null = full domain
   let series = null;
   let geo = { w: 0, h: 0, left: 0, top: 0, right: 0, bottom: 0, pw: 10, ph: 10 };
@@ -654,8 +655,9 @@ export function mountChart(host) {
     let cur = [];
     let prev = null;
     for (const d of days) {
-      // Break the step trend only when days are missing from the record.
-      if (prev && d.t0 - prev.t1 > 86400 * 0.5) {
+      // Break the step trend only when days are missing from the record,
+      // unless the user explicitly asked to connect across gaps.
+      if (!connectGaps && prev && d.t0 - prev.t1 > 86400 * 0.5) {
         if (cur.length) runs.push(cur);
         cur = [];
       }
@@ -711,13 +713,22 @@ export function mountChart(host) {
     const gap = segmentGapThreshold();
 
     // Visible slice plus one adjacent neighbor on each side so strokes reach
-    // the edges. Neighbors across a real gap are not borrowed (no bridge).
+    // the edges. When connecting gaps, borrow the neighbor even across a
+    // missing period so the bridge extends to the view edges.
     const iStart = lowerBound(pts, t0);
     const iEnd = lowerBound(pts, t1 + 1e-6); // exclusive
     let from = iStart;
-    if (iStart > 0 && (iStart >= pts.length || pts[iStart].t - pts[iStart - 1].t <= gap)) from = iStart - 1;
+    if (connectGaps) {
+      if (iStart > 0) from = iStart - 1;
+    } else if (iStart > 0 && (iStart >= pts.length || pts[iStart].t - pts[iStart - 1].t <= gap)) {
+      from = iStart - 1;
+    }
     let to = iEnd;
-    if (iEnd > 0 && iEnd < pts.length && pts[iEnd].t - pts[iEnd - 1].t <= gap) to = iEnd + 1;
+    if (connectGaps) {
+      if (iEnd < pts.length) to = iEnd + 1;
+    } else if (iEnd > 0 && iEnd < pts.length && pts[iEnd].t - pts[iEnd - 1].t <= gap) {
+      to = iEnd + 1;
+    }
 
     // Count visible readings with a drawable value.
     let count = 0;
@@ -749,8 +760,11 @@ export function mountChart(host) {
     for (let i = from; i < to; i++) {
       const p = pts[i];
       const value = yOf(p);
-      if (value == null) { flush(); continue; }
-      if (i > from && p.t - pts[i - 1].t > gap) flush();
+      if (value == null) {
+        if (!connectGaps) flush();
+        continue;
+      }
+      if (!connectGaps && i > from && p.t - pts[i - 1].t > gap) flush();
       const x = bucketOf(p.t, t0, t1, columns);
       if (x !== column) {
         emitColumn();
@@ -1230,8 +1244,13 @@ export function mountChart(host) {
   ro.observe(host);
 
   let source;
-  function update(nextData, nextMetric) {
+  function update(nextData, nextMetric, nextOptions = {}) {
     metric = nextMetric;
+    // Keep the selected zoom when toggling gap handling or metric; only a
+    // fresh data snapshot needs a series rebuild.
+    if (Object.prototype.hasOwnProperty.call(nextOptions, 'connectGaps')) {
+      connectGaps = !!nextOptions.connectGaps;
+    }
     if (nextData !== source) {
       source = nextData;
       series = buildSeries(nextData);

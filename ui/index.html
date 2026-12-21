@@ -130,6 +130,13 @@
                 <button type="button" data-metric="capacity" aria-pressed="false">Capacity</button>
               </div>
             </div>
+            <div class="control">
+              <span id="gaps-label" class="control-label">Gaps</span>
+              <div id="gaps-control" class="segmented" role="group" aria-labelledby="gaps-label">
+                <button type="button" data-gaps="break" aria-pressed="true" title="Leave unrecorded periods unconnected" aria-label="Leave missing periods unconnected">Break</button>
+                <button type="button" data-gaps="connect" aria-pressed="false" title="Connect readings across missing periods" aria-label="Connect readings across missing periods">Connect</button>
+              </div>
+            </div>
           </div>
         </div>
 
