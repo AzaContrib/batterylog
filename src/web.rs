@@ -36,6 +36,12 @@ fn handle(method: &str, target: &str, config: &Config) -> Response {
         return Response::error(405, "GET only");
     }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if path == "/api/live.json" {
+        return match serde_json::to_string(&crate::battery::sample_now()) {
+            Ok(json) => Response::ok("application/json", json),
+            Err(_) => Response::error(500, "Unable to sample battery"),
+        };
+    }
     let days = query
         .split('&')
         .find_map(|param| param.strip_prefix("days="))

@@ -144,7 +144,7 @@ export function mountChart(host) {
   });
   wrap.append(canvas);
   const hint = el('div', { class: 'blc-sr', id: hintId },
-    'Drag to select a time range to zoom. Scroll, pinch, or use plus and minus to zoom; arrow keys pan; double-click, Escape, or Home resets.');
+    'Drag to select a time range to zoom. Scroll, pinch, or use plus and minus to zoom; scroll sideways or Shift+scroll to pan; arrow keys pan; double-click, Escape, or Home resets.');
   wrap.append(hint);
 
   const tip = el('div', { class: 'blc-tip', hidden: true, 'aria-hidden': 'true' });
@@ -1181,10 +1181,21 @@ export function mountChart(host) {
     const x = e.clientX - rect.left;
     if (x < geo.left || x > geo.left + geo.pw) return;
     e.preventDefault();
+    const unitX = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? geo.pw : 1;
+    const unitY = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? geo.h : 1;
+    let dx = e.deltaX * unitX;
+    let dy = e.deltaY * unitY;
+    if (e.shiftKey && dx === 0) { dx = dy; dy = 0; }
+    if (Math.abs(dx) > Math.abs(dy)) {
+      // Trackpad horizontal scroll (or Shift+wheel): pan the zoomed view.
+      if (!view) return;
+      panBy(dx / Math.max(1, geo.pw));
+      return;
+    }
+    if (!dy) return;
     const pos = svgPoint(e);
     const anchor = timeAtX(pos.x);
-    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? geo.h : 1;
-    const delta = clamp(e.deltaY * unit, -180, 180);
+    const delta = clamp(dy, -180, 180);
     const factor = Math.exp(delta * 0.0022);
     zoomBy(factor, anchor);
   }

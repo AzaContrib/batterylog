@@ -7,7 +7,8 @@
 //! fails to initialize. In that case we start the same loopback dashboard
 //! server used by `batterylog serve --open` and open the default browser.
 
-use crate::{analysis, config::Config};
+use crate::{analysis, battery, config::Config, record::BatteryRecord};
+use tauri::Emitter;
 use std::io::Write as _;
 use std::path::PathBuf;
 
@@ -22,6 +23,42 @@ async fn dashboard(
         .map_err(|e| e.to_string())?
         .map(tauri::ipc::Response::new)
         .map_err(|e| format!("Unable to read battery history: {e}"))
+}
+
+/// Current battery reading, not necessarily written to the log yet. Used
+/// once when the panel opens; later changes arrive as `battery-live` events.
+#[tauri::command]
+fn live_sample() -> BatteryRecord {
+    battery::sample_now()
+}
+
+/// Compare readings ignoring the sample timestamp, so the UI only hears
+/// about changes to the values it displays (charger, percent, rate, ...).
+fn same_reading(a: &BatteryRecord, b: &BatteryRecord) -> bool {
+    let mut a = *a;
+    let mut b = *b;
+    a.ts_unix = 0;
+    b.ts_unix = 0;
+    a == b
+}
+
+/// Poll the battery while the panel window is open and push changes to the
+/// UI immediately instead of waiting for the service's log interval.
+fn spawn_live_updates(handle: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let mut last = battery::sample_now();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let sample = battery::sample_now();
+            if same_reading(&last, &sample) {
+                continue;
+            }
+            last = sample;
+            if handle.emit("battery-live", sample).is_err() {
+                break;
+            }
+        }
+    });
 }
 
 fn local_log_dir() -> PathBuf {
@@ -147,7 +184,7 @@ pub fn run(config: Config) -> Result<(), String> {
     let run_cfg = config.clone();
     let result = tauri::Builder::default()
         .manage(config)
-        .invoke_handler(tauri::generate_handler![dashboard])
+        .invoke_handler(tauri::generate_handler![dashboard, live_sample])
         .setup(move |app| {
             // Window config has "create": false, so Tauri does not build
             // it before this closure. Build it here and handle errors
@@ -166,6 +203,7 @@ pub fn run(config: Config) -> Result<(), String> {
                     // inherited from a background launcher.
                     let _ = window.show();
                     let _ = window.set_focus();
+                    spawn_live_updates(app.handle().clone());
                     log_panel(&setup_cfg, "desktop window created");
                     Ok(())
                 }

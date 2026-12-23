@@ -1,6 +1,6 @@
 [package]
 name = "batterylog"
-version = "0.2.7"
+version = "0.2.8"
 edition = "2021"
 rust-version = "1.92"
 description = "Low-power Windows service that logs battery history to append-only daily CSV, sealed nightly as .csv.zst"

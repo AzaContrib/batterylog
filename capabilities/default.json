@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Allows the dashboard window to listen for live battery updates.",
+  "windows": ["main"],
+  "permissions": ["core:event:default"]
+}

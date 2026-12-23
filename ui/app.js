@@ -1,4 +1,4 @@
-import { loadDashboard } from './data.js';
+import { loadDashboard, loadLive } from './data.js';
 import { mountChart } from './chart.js';
 
 const DAYS = [1, 7, 30, 90, 365, 0];
@@ -78,6 +78,10 @@ let inFlight = false;
 let requestSeq = 0;
 let lastAttemptAt = 0;
 let refreshTimer = 0;
+let liveLatest = null;
+let liveInFlight = false;
+let livePollTimer = 0;
+let liveUsesEvents = false;
 const chart = mountChart(dom.chartHost);
 
 // ---------------------------------------------------------------------------
@@ -325,7 +329,7 @@ function renderEstimates(data) {
     const noteEl = li.querySelector('[data-estimate="note"]');
     if (!valueEl || !noteEl) continue;
 
-    const hours = est && isNum(est.hours) && est.hours >= 0 ? est.hours : null;
+    const hours = !notDischarging && est && isNum(est.hours) && est.hours >= 0 ? est.hours : null;
     const watts = est && isNum(est.watts) ? est.watts : null;
 
     if (hours != null) {
@@ -337,9 +341,9 @@ function renderEstimates(data) {
       setText(valueEl, '—');
       valueEl.classList.add('is-missing');
       let note;
-      if (watts != null) note = `${fmtWattsValue(watts)} W average`;
-      else if (!data) note = 'Unavailable';
+      if (!data) note = 'Unavailable';
       else if (notDischarging) note = 'Not discharging';
+      else if (watts != null) note = `${fmtWattsValue(watts)} W average`;
       else note = 'Insufficient data';
       setText(noteEl, note);
       li.removeAttribute('title');
@@ -716,7 +720,32 @@ function wireSegmented(container) {
 // Applying data and loading
 // ---------------------------------------------------------------------------
 
+function liveIsNewer(candidate, reference) {
+  if (!candidate || typeof candidate.timestamp_utc !== 'string') return false;
+  if (!reference || typeof reference.timestamp_utc !== 'string') return true;
+  const a = Date.parse(candidate.timestamp_utc);
+  const b = Date.parse(reference.timestamp_utc);
+  if (Number.isFinite(a) && Number.isFinite(b)) return a >= b;
+  return candidate.timestamp_utc >= reference.timestamp_utc;
+}
+
+function applyLiveSample(sample) {
+  if (!sample || typeof sample.timestamp_utc !== 'string') return;
+  if (liveLatest && !liveIsNewer(sample, liveLatest)) return;
+  liveLatest = sample;
+  if (!currentData) return;
+  if (currentData.latest && !liveIsNewer(sample, currentData.latest)) return;
+  currentData.latest = sample;
+  renderHero(currentData);
+  renderEstimates(currentData);
+}
+
 function applyData(data) {
+  if (liveLatest && (!data.latest || liveIsNewer(liveLatest, data.latest))) {
+    data.latest = liveLatest;
+  } else if (data.latest && (!liveLatest || liveIsNewer(data.latest, liveLatest))) {
+    liveLatest = data.latest;
+  }
   currentData = data;
   clearNotice();
 
@@ -792,6 +821,46 @@ function refreshNowIfDue() {
   }
 }
 
+async function refreshLive() {
+  if (liveInFlight) return;
+  liveInFlight = true;
+  try {
+    applyLiveSample(await loadLive());
+  } catch {
+    // Best-effort: the periodic dashboard load surfaces real errors.
+  } finally {
+    liveInFlight = false;
+  }
+}
+
+function startLivePolling() {
+  if (liveUsesEvents || livePollTimer || document.hidden) return;
+  livePollTimer = window.setInterval(() => {
+    if (!document.hidden) refreshLive();
+  }, 1000);
+}
+
+function stopLivePolling() {
+  if (!livePollTimer) return;
+  window.clearInterval(livePollTimer);
+  livePollTimer = 0;
+}
+
+async function initLive() {
+  if (window.__TAURI__?.event?.listen) {
+    try {
+      await window.__TAURI__.event.listen('battery-live', (event) => {
+        applyLiveSample(event.payload);
+      });
+      liveUsesEvents = true;
+    } catch {
+      liveUsesEvents = false;
+    }
+  }
+  await refreshLive();
+  if (!liveUsesEvents) startLivePolling();
+}
+
 function init() {
   $('daily-details').addEventListener('toggle', () => {
     if ($('daily-details').open) renderDaily(currentData);
@@ -830,7 +899,10 @@ function init() {
     if (document.hidden) {
       window.clearTimeout(refreshTimer);
       refreshTimer = 0;
+      stopLivePolling();
     } else {
+      refreshLive();
+      if (!liveUsesEvents) startLivePolling();
       refreshNowIfDue();
     }
   });
@@ -840,6 +912,7 @@ function init() {
 
   syncPressed();
   renderHistoryMeta();
+  initLive();
   load();
 }
 

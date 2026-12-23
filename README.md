@@ -95,13 +95,18 @@ Startup diagnostics are written to `%LOCALAPPDATA%\BatteryLog\panel.log`.
 
 - Select battery level, power or full-charge capacity to examine one trend
   at a time. The design adapts the [Open Design Modern guide](https://open-design.ai/plugins/design-system-modern/).
-- The dashboard refreshes automatically at the configured sampling interval
-  while visible, pauses when hidden/minimized, and catches up on focus/restore.
+- The dashboard refreshes history automatically at the configured sampling
+  interval while visible, pauses when hidden/minimized, and catches up on
+  focus/restore. The current charge, power and status card updates live (about
+  once a second while the panel is open), so plugging in a charger or a
+  percent change appears immediately instead of waiting for the next sample.
 - The chart's **Gaps** control switches between **Break** (leave
   unrecorded periods blank, default) and **Connect** (bridge the line
   across missing readings, including missing days in the capacity trend).
 - Choose a time range, then drag across the chart to zoom into a shorter
-  period. Reset the zoom to restore the whole range. Stored samples are
+  period. Scroll vertically to zoom, or scroll sideways on a trackpad
+  (Shift+scroll also works) to pan across time while zoomed. Reset the zoom to
+  restore the whole range. Stored samples are
   UTC, but the dashboard displays charts, tooltips and range labels in
   your computer's local timezone (with its zone abbreviation). Ranges
   end at the latest sample, with unrecorded time left blank.
@@ -114,7 +119,8 @@ Startup diagnostics are written to `%LOCALAPPDATA%\BatteryLog\panel.log`.
 `http://127.0.0.1:8787/` until Ctrl-C. The loopback server is not
 authenticated: other processes on this computer can read history while
 it runs. `GET /api/data.json?days=30` returns the raw records. Pass
-`days=0` for all recorded history. The desktop window and browser both
+`days=0` for all recorded history. `GET /api/live.json` returns the
+current battery reading without touching the log. The desktop window and browser both
 use embedded assets and require no CDN or external API.
 
 ## Configuration
